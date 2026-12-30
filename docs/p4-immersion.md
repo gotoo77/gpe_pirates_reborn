@@ -42,7 +42,7 @@ Le pack `/mnt/i/PIRATES-DEV-AUTONOME-02.zip` annoncé par le GO n'était pas pr�
 
 - `assets/art/port-brise.png` est intégré comme carte réelle « PORT-BRISE - ACCUEIL A QUAI » visible à quai à Port-Brise, sans transition bloquante ; la carte disparaît dès que le navire quitte le port.
 - Marché : devise du port ajoutée dans l'en-tête à côté de l'identité, en plus du titre ; toutes les données, devis exacts, cale et contrôles sont conservés.
-- Journal : inchangé dans sa navigation, bénéficie de la nouvelle ambiance/tempête visuelle et des libellés de notions sources.
+- Journal : même navigation, mais chaque notion porte désormais un emblème dessiné (navire, barrique, pièce, phare, pavillon, lettre scellée, rose des vents) pour renforcer sa lisibilité.
 - Bandeau redondant supprimé : quand le Premier Voyage est accompli, le panneau permanent « PREMIER VOYAGE ACCOMPLI » reste seul, l'annonce temporaire n'est plus dessinée en double (le `Notice` reste présent pour le son et les tests).
 - Chevauchements corrigés : la carte Port-Brise est placée dans l'eau libre au centre, sans recouvrir le libellé de Grande Dorsale, le navire, le point d'intérêt du tonneau ou les marqueurs de ports ; la pause a été agrandie pour accueillir la ligne de son sans écraser la devise.
 
