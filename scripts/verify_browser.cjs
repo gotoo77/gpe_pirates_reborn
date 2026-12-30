@@ -49,14 +49,20 @@ function command(name, args) {
     await canvas.click();
     const capture = name => canvas.screenshot({ path: path.join(output, name + '.png') });
     const press = async key => {
-      await page.keyboard.down(key); await page.waitForTimeout(60);
-      await page.keyboard.up(key); await page.waitForTimeout(60);
+      await page.keyboard.down(key); await page.waitForTimeout(120);
+      await page.keyboard.up(key); await page.waitForTimeout(120);
     };
     const turn = async (key, count) => { await press('ArrowDown'); for (let i = 0; i < count; i++) await press(key); };
     const initial = await capture('web-initial');
     await press('Enter');
+    const briefing = await capture('web-briefing');
+    assert.notDeepEqual(briefing, initial, 'main menu did not open the briefing');
+    await press('Enter');
+    const sea = await capture('web-sea');
+    assert.notDeepEqual(sea, briefing, 'briefing did not hand over the helm');
+    await press('Enter');
     const market = await capture('web-market');
-    assert.notDeepEqual(market, initial, 'market did not open');
+    assert.notDeepEqual(market, sea, 'market did not open');
     await press('Enter');
     const purchased = await capture('web-market-buy');
     assert.notDeepEqual(purchased, market, 'buy did not change market');

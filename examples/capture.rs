@@ -3,6 +3,7 @@ use gotoo_pixel_engine::{Framebuffer, Pixel};
 use gpe_pirates_reborn::{
     app::{App, Controls},
     draw,
+    menu::MenuPage,
     navigation::{HEIGHT, PORTS, SCALE, SEA_SITES, WIDTH},
 };
 use std::{
@@ -200,6 +201,86 @@ fn main() -> io::Result<()> {
     voyage.paused = true;
     draw::scene(&mut fb, &voyage);
     save(dir, "p3-pause", &fb)?;
+
+    // GPE menus: main, options, audio, controls, rebinding and pause.
+    let mut menu = App::with_main_menu();
+    menu.render(&mut fb);
+    save(dir, "go3-main-menu", &fb)?;
+
+    menu.advance_menu(Controls::default());
+    menu.advance_menu(Controls {
+        lower: true,
+        ..Controls::default()
+    });
+    menu.advance_menu(Controls {
+        market: true,
+        ..Controls::default()
+    });
+    assert_eq!(menu.menu.page(), MenuPage::Options);
+    menu.render(&mut fb);
+    save(dir, "go3-options", &fb)?;
+
+    menu.advance_menu(Controls::default());
+    menu.advance_menu(Controls {
+        market: true,
+        ..Controls::default()
+    });
+    assert_eq!(menu.menu.page(), MenuPage::Audio);
+    menu.render(&mut fb);
+    save(dir, "go3-audio", &fb)?;
+
+    menu.advance_menu(Controls {
+        pause: true,
+        ..Controls::default()
+    });
+    menu.advance_menu(Controls::default());
+    menu.advance_menu(Controls {
+        lower: true,
+        ..Controls::default()
+    });
+    menu.advance_menu(Controls {
+        market: true,
+        ..Controls::default()
+    });
+    assert_eq!(menu.menu.page(), MenuPage::Controls);
+    menu.render(&mut fb);
+    save(dir, "go3-controls", &fb)?;
+
+    menu.advance_menu(Controls::default());
+    menu.advance_menu(Controls {
+        market: true,
+        ..Controls::default()
+    });
+    assert_eq!(menu.menu.page(), MenuPage::Rebind(0));
+    menu.render(&mut fb);
+    save(dir, "go3-rebind", &fb)?;
+
+    menu.advance_menu(Controls::default());
+    menu.advance_menu(Controls {
+        market: true,
+        ..Controls::default()
+    });
+    assert_eq!(menu.menu.page(), MenuPage::Capture(0, 0));
+    menu.render(&mut fb);
+    save(dir, "go3-capture", &fb)?;
+
+    menu.advance_menu(Controls {
+        captured_binding: Some(gotoo_pixel_engine::ControlBinding::Key(
+            gotoo_pixel_engine::Key::Right,
+        )),
+        ..Controls::default()
+    });
+    assert_eq!(
+        menu.menu.status(),
+        "CONFLIT : BARRE À GAUCHE ET BARRE À DROITE PARTAGENT DÉJÀ CETTE COMMANDE"
+    );
+    menu.render(&mut fb);
+    save(dir, "go3-capture-conflict", &fb)?;
+
+    let mut paused = App::default();
+    paused.open_pause_menu();
+    paused.render(&mut fb);
+    save(dir, "go3-pause-menu", &fb)?;
     println!("CPU captures: {}", dir.display());
     Ok(())
 }

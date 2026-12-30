@@ -90,11 +90,11 @@ fn ambience_follows_real_sea_and_port_states_without_duplicates() {
     let mut app = App::default();
     let mut audio = RecordingAudio::default();
     app.sync_audio(&mut audio);
-    assert_eq!(audio.count("register:"), 6);
+    assert_eq!(audio.count("register:"), 7);
     assert_eq!(app.sound.current(), Some(Ambience::Port));
     assert_eq!(audio.count("loop_start:pirates.ambience.port"), 1);
     assert_eq!(audio.count("loop_start:pirates.ambience.sea"), 0);
-    assert_eq!(audio.count("bus:"), 2);
+    assert_eq!(audio.count("bus:"), 3);
 
     // Repeating frames in the same ambience must not register or restart anything.
     let before = audio.events.len();
@@ -198,7 +198,7 @@ fn ambience_follows_real_sea_and_port_states_without_duplicates() {
     assert_eq!(app.sound.current(), Some(Ambience::Port));
     assert_eq!(audio.count("loop_stop:pirates.ambience.sea"), 2);
     assert_eq!(audio.count("loop_start:pirates.ambience.port"), 2);
-    assert_eq!(audio.count("register:"), 6);
+    assert_eq!(audio.count("register:"), 7);
 }
 
 #[test]
@@ -207,8 +207,9 @@ fn sound_level_cycle_mutes_and_restarts_cleanly() {
     let mut audio = RecordingAudio::default();
     app.sync_audio(&mut audio);
     assert_eq!(app.sound_level(), SoundLevel::Discreet);
-    assert!(audio.events.contains(&"bus:Music:0.28".to_owned()));
+    assert!(audio.events.contains(&"bus:Music:0.30".to_owned()));
     assert!(audio.events.contains(&"bus:Sfx:0.45".to_owned()));
+    assert!(audio.events.contains(&"bus:Ui:0.45".to_owned()));
 
     app.advance(
         Duration::ZERO,

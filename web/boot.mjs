@@ -11,5 +11,5 @@ export async function boot(init, status) {
       throw error;
     }
   }
-  status.textContent = 'Fleches : barre / voiles · M : carte (pause) · Echap : pause · R : recommencer';
+  status.textContent = 'Menu : Entrée / Fleches · Jeu : barre / voiles · M : carte · H : journal · Échap : pause · S : son';
 }

@@ -40,7 +40,7 @@ crate-type = ["cdylib"]
 required-features = ["ui-spike"]
 
 [dependencies]
-gotoo-pixel-engine = { git = "https://github.com/gotoo77/gotoo-pixel-engine.git", rev = "9ea92c068795f4e924b4cb9dd50cbb9ff13d3ef5" }
+gotoo-pixel-engine = { git = "https://github.com/gotoo77/gotoo-pixel-engine.git", rev = "9ea92c068795f4e924b4cb9dd50cbb9ff13d3ef5", features = ["outline-fonts"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "=0.2.127"

@@ -6,6 +6,22 @@ Carte, graphismes, textes et données seront originaux. Aucun code ou asset prop
 
 ## Statut
 
+**GPE Baseline - Menus, commandes, audio et typographie**, sur `exp/pirates-gpe-baseline-01`, dérivé de P4 `47348476c3cea18c2921b39bd1945d634fb302b8`. Cette passe remplace les commandes codées en dur et les panneaux maison par les briques GPE (`MenuStack`, widgets `UiBuilder`, `AudioSettings`, `ControlConfiguration`, `LocalStorage`, `OutlineFont`) et introduit un vrai menu principal **Jouer / Options / Quitter**, un menu de pause GPE, la réassignation clavier/manette avec détection de conflits et restauration des défauts, la persistance des préférences, et une identité typographique maritime (Cinzel, EB Garamond, Lato, accents français). Le journal devient un carnet de capitaine, la carte un papier vieilli à rose des vents, le marché un comptoir marchand et le briefing une lettre de mission. Les assets audio/illustration fournis par Gotoo sont conservés. Détails, comparaison avant/après et delta GPE proposé : [GPE Baseline](docs/p5-gpe-baseline.md).
+
+### Lancer le candidat
+
+```bash
+cd /home/gduval/dev/pirates-gpe-baseline-01 && cargo run --locked --release --bin pirates-reborn
+```
+
+Le jeu s'ouvre sur le menu principal : `JOUER` mène au briefing, `OPTIONS` contient `AUDIO` et `COMMANDES`, `QUITTER` quitte en natif (sur Web, invite à fermer l'onglet). En jeu : `Échap` ouvre la pause, `H` le journal, `M` la carte, `S` cycle le son (`DISCRET` par défaut → `COUPÉ` → `NORMAL`), `R` recommence.
+
+### Captures GPE Baseline
+
+![Menu principal GPE](docs/screenshots/go3-main-menu.png)
+
+[Briefing](docs/screenshots/go3-briefing.png) · [Port-Brise à quai](docs/screenshots/go3-sea-port-brise.png) · [Navigation](docs/screenshots/go3-sailing.png) · [Marché](docs/screenshots/go3-market-brise.png) · [Journal](docs/screenshots/go3-journal.png) · [Carte](docs/screenshots/go3-chart.png) · [Options](docs/screenshots/go3-options.png) · [Audio](docs/screenshots/go3-audio.png) · [Commandes](docs/screenshots/go3-controls.png) · [Réassignation](docs/screenshots/go3-rebind.png) · [Conflit de commande](docs/screenshots/go3-capture-conflict.png) · [Pause](docs/screenshots/go3-pause-menu.png) · [Rendu navigateur WebGPU](docs/screenshots/go3-browser-main.png) · [Réassignation réelle dans le navigateur](docs/screenshots/go3-browser-controls-remapped.png)
+
 **P4 - Immersion et direction artistique, candidat expérimental autonome**, sur `exp/pirates-dev-autonome-02`, dérivé de P3 `1b80b2cd4bd77220bae8b35f1fdc60fcef337936`. Cette passe ajoute deux ambiances originales en boucle (mer et port) avec effets brefs, une commande de son `S`, une mer et des côtes plus vivantes, des villages thématisés, une carte d'accueil illustrée à quai à Port-Brise, la devise des ports au marché et le panneau de pause enrichi. Les règles économiques, de navigation et de collision sont inchangées. Détails, preuves et limites : [P4 - Immersion](docs/p4-immersion.md) et [provenance des assets](ASSETS.md).
 
 ### Lancer le candidat
@@ -67,7 +83,8 @@ Le [rapport P1.1](docs/p11-validation.md) présente les captures, les performanc
 - [Roadmap](docs/roadmap.md) : P0 à P5 ; P2 et suivantes restent des hypothèses.
 - [P3 - Premier Voyage](docs/p3-premier-voyage.md) : livraison du candidat autonome, captures, tests et limites.
 - [P4 - Immersion](docs/p4-immersion.md) : son, art, captures avant/après, mesures et limites.
-- [Assets et provenance](ASSETS.md) : origine des ambiances, de l'illustration et des effets sonores.
+- [Assets et provenance](ASSETS.md) : origine des ambiances, de l'illustration, des polices OFL et des effets sonores.
+- [GPE Baseline](docs/p5-gpe-baseline.md) : menus, commandes réassignables, audio, typographie, tests, avant/après et delta GPE proposé.
 
 ## Jouer en natif
 

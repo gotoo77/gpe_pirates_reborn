@@ -48,3 +48,15 @@ Aucun fichier supplémentaire : `src/sound.rs` synthétise quatre effets brefs �
 ## Ressources historiques
 
 Les assets déjà présents avant la livraison P4 (`assets/ui-spike/*`, captures `docs/screenshots/p1-*`, `p11-*`, `p2x2-*`, `p3-*`) sont conservés sans modification. Aucun asset propriétaire n'est repris.
+
+## Polices OFL (GO PIRATES-GPE-BASELINE-01)
+
+Les trois polices sont copiées depuis le catalogue GPE P4 verrouillé (`gotoo-pixel-engine` au pin `9ea92c068795f4e924b4cb9dd50cbb9ff13d3ef5`, dossier `assets/fonts/p4/`, révision Google Fonts `5e35378e6bda803962ee6fd257e444a7d459660d`). Licence : SIL Open Font License 1.1, texte officiel conservé à côté de chaque police. Aucune police système ni ressource réseau n'est utilisée.
+
+| Fichier | Famille / usage | Taille | SHA-256 |
+|---|---|---:|---|
+| `assets/fonts/cinzel/font.ttf` | Cinzel — titres, noms de notions, ports | 125 468 o | `f4d83d34d1f6c741193e4acf4b3dff9531e5a67b6aa65228d00a7db72a4e0f34` |
+| `assets/fonts/ebgaramond/font.ttf` | EB Garamond — récits, journal, textes du monde | 851 176 o | `ef9512f92f6d579e5dc75af59a5a4b1b8b47d2eda89e00b954d44520e5369027` |
+| `assets/fonts/lato/font.ttf` | Lato — données, HUD, marché, contrôles | 656 568 o | `d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251` |
+
+Chargement : `OutlineFont::from_bytes` de GPE via la feature `outline-fonts`, dans `src/typography.rs`, pour le rendu maison, et dans `src/menu.rs` pour les widgets GPE `MenuStack` / `UiStateStore`.

@@ -1,10 +1,18 @@
 //! Frame input and fixed-step adapter; no renderer is needed to test it.
 use crate::{
+    controls::{
+        CHART, GameControls, INTERACT, JOURNAL, PAUSE, RESET, SAILS_LOWER, SAILS_RAISE, SOUND,
+        STEER_LEFT, STEER_RIGHT, SWITCH_SIDE,
+    },
     economy::{CAPACITY, Economy, GOODS, Quote, Side, TradeError},
+    menu::{MenuMode, MenuOutcome, MenuSystem, load_preferences, save_preferences},
     navigation::{Command, DISCOVERY_RADIUS, PORTS, SCALE, SEA_SITES, Simulation},
-    sound::{Ambience, Cue, SoundDirector, SoundLevel},
+    sound::{Ambience, Cue, DEFAULT_AUDIO, SoundDirector, SoundLevel},
 };
-use gotoo_pixel_engine::{Audio, GamepadAxis, GamepadButton, GamepadId, Input, Key};
+use gotoo_pixel_engine::{
+    Audio, ControlBinding, Framebuffer, GamepadAxis, GamepadButton, GamepadId, Input, Key,
+    LocalStorage, ui::menu::AudioSettings,
+};
 use std::collections::VecDeque;
 use std::time::Duration;
 
@@ -27,6 +35,8 @@ pub struct Controls {
     pub market_fast: bool,
     /// Raw held nautical inputs, before opposite keys or input priorities cancel.
     pub nautical_held: bool,
+    /// Newly pressed key or gamepad button while a menu capture is waiting.
+    pub captured_binding: Option<ControlBinding>,
 }
 
 pub fn select_gamepad(current: Option<usize>, connected: &[usize]) -> Option<usize> {
@@ -226,6 +236,14 @@ pub struct App {
     pub sea_sites: [bool; SEA_SITES.len()],
     pub notice: Option<Notice>,
     pub sound: SoundDirector,
+    pub menu: MenuSystem,
+    pub audio: AudioSettings,
+    pub controls: GameControls,
+    sound_level: SoundLevel,
+    started: bool,
+    quit_requested: bool,
+    preferences_dirty: bool,
+    storage_loaded: bool,
     pending_cues: Vec<Cue>,
     pub market_port: Option<usize>,
     pub market_good: usize,
@@ -256,6 +274,14 @@ impl Default for App {
             sea_sites: [false; SEA_SITES.len()],
             notice: None,
             sound: SoundDirector::default(),
+            menu: MenuSystem::new(),
+            audio: DEFAULT_AUDIO,
+            controls: GameControls::new(),
+            sound_level: SoundLevel::Discreet,
+            started: false,
+            quit_requested: false,
+            preferences_dirty: false,
+            storage_loaded: false,
             pending_cues: Vec::new(),
             market_port: None,
             market_good: 0,
@@ -279,6 +305,132 @@ impl App {
         Self {
             intro: true,
             ..Self::default()
+        }
+    }
+
+    /// Real launch state: the main menu is an invitation before the briefing.
+    pub fn with_main_menu() -> Self {
+        let mut app = Self::default();
+        app.menu.open_main();
+        app
+    }
+
+    pub fn menu_active(&self) -> bool {
+        self.menu.active()
+    }
+
+    pub fn take_quit_request(&mut self) -> bool {
+        std::mem::take(&mut self.quit_requested)
+    }
+
+    pub fn open_pause_menu(&mut self) {
+        self.paused = true;
+        self.menu.open_pause();
+        self.navigation_latched = true;
+        self.clear_pending();
+    }
+
+    pub fn open_main_menu(&mut self) {
+        self.menu.open_main();
+        self.paused = false;
+    }
+
+    /// Reconciles the menu's abstract pages with the game session.
+    pub fn advance_menu(&mut self, controls: Controls) {
+        let audio_before = self.audio;
+        let outcome = self
+            .menu
+            .handle_input(controls, &mut self.audio, &mut self.controls);
+        if self.audio != audio_before {
+            self.preferences_dirty = true;
+        }
+        self.sound_level = SoundLevel::from_settings(self.audio);
+        match outcome {
+            MenuOutcome::None => {}
+            MenuOutcome::Navigated => {
+                self.pending_cues.push(Cue::UiConfirm);
+            }
+            MenuOutcome::Play => {
+                self.pending_cues.push(Cue::UiConfirm);
+                self.menu.close();
+                self.paused = false;
+                if self.started {
+                    self.navigation_latched = true;
+                    self.clear_pending();
+                } else {
+                    self.intro = true;
+                }
+            }
+            MenuOutcome::Resume => {
+                self.pending_cues.push(Cue::UiConfirm);
+                self.menu.close();
+                self.paused = false;
+                self.navigation_latched = true;
+                self.clear_pending();
+            }
+            MenuOutcome::MainMenu => {
+                self.pending_cues.push(Cue::UiConfirm);
+                self.menu.open_main();
+                self.paused = false;
+            }
+            MenuOutcome::Quit => {
+                self.pending_cues.push(Cue::UiConfirm);
+                if cfg!(target_arch = "wasm32") {
+                    self.menu.set_status("FERMEZ L'ONGLET POUR QUITTER LE JEU");
+                } else {
+                    self.quit_requested = true;
+                }
+            }
+            MenuOutcome::ControlsChanged => {
+                self.pending_cues.push(Cue::UiConfirm);
+                self.preferences_dirty = true;
+            }
+        }
+    }
+
+    pub fn render(&mut self, framebuffer: &mut Framebuffer) {
+        if self.menu.active() {
+            match self.menu.mode() {
+                MenuMode::Main => self.menu.draw(framebuffer, &self.audio, &self.controls),
+                MenuMode::Pause => {
+                    crate::draw::scene(framebuffer, self);
+                    self.menu.draw(framebuffer, &self.audio, &self.controls);
+                }
+            }
+        } else {
+            crate::draw::scene(framebuffer, self);
+        }
+    }
+
+    /// Full in-game frame path: menus own input exclusively while open.
+    pub fn step(&mut self, delta: Duration, controls: Controls) {
+        if self.menu.active() {
+            self.advance_menu(controls);
+        } else if controls.pause
+            && !self.intro
+            && self.market_port.is_none()
+            && !self.chart_open
+            && !self.journal_open
+        {
+            self.open_pause_menu();
+        } else {
+            self.advance(delta, controls);
+        }
+    }
+
+    pub fn sync_storage(&mut self, storage: &mut dyn LocalStorage) {
+        if !self.storage_loaded {
+            self.storage_loaded = true;
+            let mut audio = self.audio;
+            let mut controls = self.controls.clone();
+            load_preferences(storage, &mut audio, &mut controls);
+            self.audio = audio;
+            self.controls = controls;
+            self.sound_level = SoundLevel::from_settings(self.audio);
+        }
+        if self.preferences_dirty {
+            self.preferences_dirty = false;
+            save_preferences(storage, self.audio, &self.controls);
         }
     }
 
@@ -477,18 +629,23 @@ impl App {
     /// Reconciles sound with the current world state and queued events.
     pub fn sync_audio(&mut self, audio: &mut dyn Audio) {
         let cues = std::mem::take(&mut self.pending_cues);
-        let target = if self.paused {
+        let target = if self.menu.active() {
+            match self.menu.mode() {
+                MenuMode::Main => Some(Ambience::Port),
+                MenuMode::Pause => None,
+            }
+        } else if self.paused {
             None
         } else if self.intro || self.market_port.is_some() || self.docked_port().is_some() {
             Some(Ambience::Port)
         } else {
             Some(Ambience::Sea)
         };
-        self.sound.sync(audio, target, &cues);
+        self.sound.sync(audio, target, &cues, self.audio);
     }
 
     pub fn sound_level(&self) -> SoundLevel {
-        self.sound.level()
+        self.sound_level
     }
 
     fn reset(&mut self) {
@@ -511,70 +668,67 @@ impl App {
         self.chart_open = false;
         self.navigation_latched = false;
         self.wake.clear();
+        self.started = true;
+        self.quit_requested = false;
         self.clear_pending();
     }
 
     pub fn read_controls(&mut self, input: &Input) -> Controls {
         let connected: Vec<_> = input.gamepad_ids().map(GamepadId::as_usize).collect();
         self.gamepad = select_gamepad(self.gamepad, &connected);
-        let pressed = |key, button| {
-            input.key(key).pressed()
-                || self
-                    .gamepad
-                    .is_some_and(|id| input.gamepad_button(GamepadId::new(id), button).pressed())
-        };
-        let held = |button| {
-            self.gamepad
-                .is_some_and(|id| input.gamepad_button(GamepadId::new(id), button).held())
-        };
+        self.controls.update(input);
         let axis = self.gamepad.map_or(0.0, |id| {
             input.gamepad_axis(GamepadId::new(id), GamepadAxis::LeftStickX)
         });
+        if self.menu.active() {
+            let action = |id| self.controls.menu_action(id).pressed();
+            return Controls {
+                rudder: i8::from(action(crate::controls::MENU_RIGHT))
+                    - i8::from(action(crate::controls::MENU_LEFT)),
+                raise: action(crate::controls::MENU_UP),
+                lower: action(crate::controls::MENU_DOWN),
+                market: action(crate::controls::MENU_CONFIRM),
+                pause: action(crate::controls::MENU_CANCEL),
+                market_close: action(crate::controls::MENU_CANCEL),
+                captured_binding: if self.menu.capturing() {
+                    crate::controls::pressed_binding(input)
+                } else {
+                    None
+                },
+                ..Controls::default()
+            };
+        }
+        let action = |id| self.controls.action(id);
+        let left = action(STEER_LEFT);
+        let right = action(STEER_RIGHT);
+        let raise = action(SAILS_RAISE);
+        let lower = action(SAILS_LOWER);
         Controls {
-            rudder: steering(
-                input.key(Key::Left).held(),
-                input.key(Key::Right).held(),
-                held(GamepadButton::DPadLeft),
-                held(GamepadButton::DPadRight),
-                axis,
-            ),
-            raise: pressed(Key::Up, GamepadButton::DPadUp),
-            lower: pressed(Key::Down, GamepadButton::DPadDown),
-            pause: pressed(Key::Escape, GamepadButton::Start),
-            reset: pressed(Key::R, GamepadButton::Select),
-            chart: pressed(Key::M, GamepadButton::West),
-            journal: pressed(Key::H, GamepadButton::North),
-            sound: pressed(Key::S, GamepadButton::RightStickPress),
-            market: pressed(Key::Enter, GamepadButton::South),
-            market_close: self.gamepad.is_some_and(|id| {
-                input
-                    .gamepad_button(GamepadId::new(id), GamepadButton::East)
-                    .pressed()
-            }),
-            market_side: pressed(Key::Tab, GamepadButton::North),
-            market_row: i8::from(pressed(Key::Down, GamepadButton::DPadDown))
-                - i8::from(pressed(Key::Up, GamepadButton::DPadUp)),
-            market_quantity: i8::from(pressed(Key::Right, GamepadButton::DPadRight))
-                - i8::from(pressed(Key::Left, GamepadButton::DPadLeft)),
+            rudder: steering(left.held(), right.held(), false, false, axis),
+            raise: raise.pressed(),
+            lower: lower.pressed(),
+            pause: action(PAUSE).pressed(),
+            reset: action(RESET).pressed(),
+            chart: action(CHART).pressed(),
+            journal: action(JOURNAL).pressed(),
+            sound: action(SOUND).pressed(),
+            market: action(INTERACT).pressed(),
+            market_close: input.gamepad_button_any(GamepadButton::East).pressed(),
+            market_side: action(SWITCH_SIDE).pressed(),
+            market_row: i8::from(lower.pressed()) - i8::from(raise.pressed()),
+            market_quantity: i8::from(right.pressed()) - i8::from(left.pressed()),
             market_fast: input.key(Key::LeftShift).held()
                 || input.key(Key::RightShift).held()
-                || self.gamepad.is_some_and(|id| {
-                    [GamepadButton::LeftShoulder, GamepadButton::RightShoulder]
-                        .iter()
-                        .any(|&button| input.gamepad_button(GamepadId::new(id), button).held())
-                }),
-            nautical_held: [Key::Left, Key::Right, Key::Up, Key::Down]
-                .iter()
-                .any(|&key| input.key(key).held())
-                || [
-                    GamepadButton::DPadLeft,
-                    GamepadButton::DPadRight,
-                    GamepadButton::DPadUp,
-                    GamepadButton::DPadDown,
-                ]
-                .iter()
-                .any(|&button| held(button))
+                || input.gamepad_button_any(GamepadButton::LeftShoulder).held()
+                || input
+                    .gamepad_button_any(GamepadButton::RightShoulder)
+                    .held(),
+            nautical_held: left.held()
+                || right.held()
+                || raise.held()
+                || lower.held()
                 || axis.abs() >= 0.35,
+            captured_binding: None,
         }
     }
 
@@ -584,7 +738,9 @@ impl App {
             return;
         }
         if controls.sound {
-            self.sound.cycle_level();
+            self.sound_level = self.sound_level.cycle();
+            self.audio = self.sound_level.preset();
+            self.preferences_dirty = true;
         }
         if self.intro {
             if controls.market
@@ -594,6 +750,7 @@ impl App {
                 || controls.raise
             {
                 self.intro = false;
+                self.started = true;
                 self.navigation_latched = true;
                 self.clear_pending();
             }
