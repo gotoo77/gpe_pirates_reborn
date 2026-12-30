@@ -15,6 +15,7 @@ function command(name, args) {
 (async () => {
   const native = command('cargo', ['test', '--locked', '--example', 'navigation_probe', '--', '--nocapture']);
   const expected = native.match(/REFERENCE_STATE=(.*)/)[1];
+  const expectedTrade = native.match(/TRADE_STATE=(.*)/)[1];
   command('cargo', ['build', '--locked', '--release', '--target', 'wasm32-unknown-unknown', '--example', 'navigation_probe']);
   const target = process.env.CARGO_TARGET_DIR || path.join(root, 'target');
   command('wasm-bindgen', ['--target', 'web', '--out-dir', 'dist/probe', '--out-name', 'probe', path.join(target, 'wasm32-unknown-unknown/release/examples/navigation_probe.wasm')]);

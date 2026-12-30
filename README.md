@@ -6,6 +6,31 @@ Carte, graphismes, textes et données seront originaux. Aucun code ou asset prop
 
 ## Statut
 
+**P3 - Premier Voyage jouable, candidat expérimental autonome**, sur `exp/pirates-dev-autonome-01`, dérivé du candidat distant `exp/p2-first-voyage-autonomous-20261230` (`8188743b53181c6aacc3a28de4cef693f4548521`), lui-même issu de P2-X3 `4c73b195ad4b19abe79f8096e8015a184592d16e`. Cette version transforme la boucle commerce/navigation en première expérience guidée de 5 à 10 minutes : briefing du capitaine au lancement, objectif facultatif « Premier Voyage » lisible dans le HUD, marchés identifiés par port, repères de ports hors écran, journal de bord à notions découvertes en jouant et deux découvertes maritimes. Les règles de navigation et d'économie existantes ne sont pas modifiées.
+
+### Lancer le candidat
+
+```bash
+cd /home/gduval/dev/pirates-dev-autonome-01 && cargo run --locked --release --bin pirates-reborn
+```
+
+Le jeu démarre sur l'écran de briefing. **Entrée / South** prend la barre ; le joueur est amarré à Port-Brise avec le marché à portée (**Entrée**). **Haut** hisse les voiles, **Gauche/Droite** gère la barre, **H** ouvre le journal de bord, **M** la carte, **Échap** la pause et **R** recommence sans re-briefing.
+
+### Première expérience proposée
+
+1. Au port, ouvrir le marché (**Entrée**), acheter une cargaison de sucre (**Gauche/Droite** pour la quantité, **Maj+Gauche/Droite** par pas de 5) puis fermer (**Échap**).
+2. Hisser les voiles et quitter Port-Brise. Le panneau « Premier Voyage » rappelle l'objectif ; les ports hors écran restent repérés avec leur distance. En route, un tonneau à la dérive peut être découvert dans le passage sud et ajoute une notion au journal.
+3. Aborder Port-Phare ou Port-Anse : nouveau port, nouvelle notion, nouveaux prix observés. Vendre la cargaison (**Tab** pour passer à la vente) affiche le montant et le gain estimé ; vendre hors de Port-Brise accomplit le Premier Voyage.
+4. Continuer librement : le carnet du marché indique les cotations observées et signale une piste quand le prix de vente observé dépasse le prix d'achat local. Le journal (**H**) conserve les notions rencontrées et la carte (**M**) montre les points d'intérêt découverts.
+
+Le gain affiché est une comptabilité d'affichage calculée à partir du coût moyen de la cale ; il ne modifie ni les prix, ni les stocks, ni les règles de `Economy`. Les découvertes maritimes ne donnent ni or ni marchandise : elles donnent du sens et une raison d'explorer.
+
+### Captures du Premier Voyage
+
+![P3 - briefing du capitaine](docs/screenshots/p3-intro.png)
+
+[Sortie du port et première notion](docs/screenshots/p3-notice-fret.png) · [Découverte en mer](docs/screenshots/p3-discovery-barrel.png) · [Marché de Port-Phare et gain](docs/screenshots/p3-market-phare-sell.png) · [Premier Voyage accompli](docs/screenshots/p3-voyage-complete.png) · [Journal de bord](docs/screenshots/p3-journal-complete.png) · [Carte avec découvertes](docs/screenshots/p3-chart-discovered.png) · [Pause](docs/screenshots/p3-pause.png) · [Rendu navigateur WebGPU](docs/screenshots/p3-browser-intro.png)
+
 **P2-X2 - Market UX, candidat expérimental non validé**, sur `exp/p2-x2-market-ux`, dérivé de P2-X1 `f69d16d699b36ccd91b7c2a74330fc22a1d0eb54`. Le marché présente trois cartes illustrées (sac de sucre, rondins, outils), une cale de 30 cases, un panneau achat/vente avec total exact et un carnet limité à la marchandise choisie. Les prix des autres ports restent des observations datées ; une piste signalée compare seulement deux prix unitaires, jamais un bénéfice garanti. Les commandes clavier/manette et les règles économiques sont inchangées. L'action d'ouverture du marché est mise en évidence dans le HUD. Pas de souris ni de son ajouté dans cette passe.
 
 Qualification : gate canonique `bash scripts/check.sh`, démarrage natif et navigateur WebGPU, puis playtest de lisibilité. Captures CPU reproductibles : `cargo run --locked --release --example capture` (fichiers `p2x2-market-*.ppm`). Aucun merge ; P2.0 reste hors périmètre.
@@ -24,6 +49,7 @@ Le [rapport P1.1](docs/p11-validation.md) présente les captures, les performanc
 - [Audit GPE](docs/gpe-capability-audit.md) : révisions, API et fichiers inspectés, conventions, contraintes et conditions de démarrage.
 - [Spécification P1](docs/p1-navigation-spec.md) : petite traversée jouable, vent, contrôles, collisions et critères mesurables.
 - [Roadmap](docs/roadmap.md) : P0 à P5 ; P2 et suivantes restent des hypothèses.
+- [P3 - Premier Voyage](docs/p3-premier-voyage.md) : livraison du candidat autonome, captures, tests et limites.
 
 ## Jouer en natif
 
@@ -42,7 +68,9 @@ Le binaire est aussi lançable directement : `./target/release/pirates-reborn`. 
 | Hisser / baisser | Flèches haut / bas | D-pad haut / bas |
 | Pause / reprise | Échap | Start |
 | Carte générale / retour | M ; Échap ferme aussi | West (bouton de face gauche) ; Start ferme aussi |
+| Journal de bord / aide | H ; Échap ferme aussi | North (bouton de face haut) |
 | Recommencer | R | Select |
+| Quantité au marché | Gauche / droite ; Maj + gauche/droite = pas de 5 | D-pad gauche/droite ; gâchettes = pas de 5 |
 
 Fermer la fenêtre quitte le jeu. Hisser les voiles démarre ; entrer dans le disque d'un port depuis l'extérieur baisse les voiles. Le vent souffle **vers l'est**, force 2 : un cap SE ou NE atteint 72 unités/s ; travers 57,6 ; face au vent 10,8. Face à la terre, tout le déplacement du tick est refusé : tourner puis repartir. Route possible : depuis Brise, cap SE jusqu'au sud de Dorsale, puis E et N vers Phare.
 
@@ -158,4 +186,6 @@ Node.js est requis seulement pour le test du chargeur Web. Les tests de `up.sh` 
 
 Mesurer séparément le coût CPU des ticks et du dessin : `cargo run --locked --release --example measure`. Ce résultat n'est pas une mesure GPU ni un jugement de plaisir de navigation.
 
-Captures CPU reproductibles sans nouvelle dépendance : `cargo run --locked --release --example capture` (PPM dans `target/captures/`). Les captures de fenêtre et de navigateur sont des essais distincts.
+Captures CPU reproductibles sans nouvelle dépendance : `cargo run --locked --release --example capture` (PPM dans `target/captures/`, dont les vues `p3-*.ppm` du Premier Voyage). Les captures de fenêtre et de navigateur sont des essais distincts.
+
+Aide d'acceptation navigateur : après `python3 -B scripts/package_web.py`, servir `dist` sur `http://127.0.0.1:8765` et lancer `node scripts/verify_browser.cjs` avec `PLAYWRIGHT_MODULE` pointant sur une installation Playwright existante (et `SOFTWARE_WEBGPU=1` si nécessaire). Le script compare les états natifs et WASM de navigation et d'économie, puis capture les écrans clés. Le candidat P3 a été vérifié dans Chromium headless avec WebGPU SwiftShader : 1005 frames, aucune erreur console, états natifs et WASM identiques.

@@ -1,7 +1,7 @@
 //! Frame input and fixed-step adapter; no renderer is needed to test it.
 use crate::{
     economy::{CAPACITY, Economy, GOODS, Quote, Side, TradeError},
-    navigation::{Command, Simulation},
+    navigation::{Command, DISCOVERY_RADIUS, PORTS, SCALE, SEA_SITES, Simulation},
 };
 use gotoo_pixel_engine::{GamepadAxis, GamepadButton, GamepadId, Input, Key};
 use std::collections::VecDeque;
@@ -15,11 +15,14 @@ pub struct Controls {
     pub pause: bool,
     pub reset: bool,
     pub chart: bool,
+    pub journal: bool,
     pub market: bool,
     pub market_close: bool,
     pub market_side: bool,
     pub market_row: i8,
     pub market_quantity: i8,
+    /// Faster quantity steps in the market (Shift or a shoulder button).
+    pub market_fast: bool,
     /// Raw held nautical inputs, before opposite keys or input priorities cancel.
     pub nautical_held: bool,
 }
@@ -105,13 +108,121 @@ impl FirstVoyage {
     }
 }
 
-#[derive(Default)]
+/// Notions discovered by playing, kept in the captain's log. There is no
+/// completion score: each entry explains a word met in a concrete situation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lore {
+    Cabotage,
+    Fret,
+    Exclusif,
+    Amer,
+    Flibustier,
+    LettreDeMarque,
+    ChassePartie,
+}
+
+impl Lore {
+    pub const ALL: [Lore; 7] = [
+        Self::Cabotage,
+        Self::Fret,
+        Self::Exclusif,
+        Self::Amer,
+        Self::Flibustier,
+        Self::LettreDeMarque,
+        Self::ChassePartie,
+    ];
+
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Cabotage => "CABOTAGE",
+            Self::Fret => "FRET ET ARRIMAGE",
+            Self::Exclusif => "EXCLUSIF COLONIAL",
+            Self::Amer => "AMER",
+            Self::Flibustier => "FLIBUSTIER",
+            Self::LettreDeMarque => "LETTRE DE MARQUE",
+            Self::ChassePartie => "CHASSE-PARTIE",
+        }
+    }
+
+    pub const fn definition(self) -> &'static str {
+        match self {
+            Self::Cabotage => "Navigation commerciale de port en port, le long des cotes.",
+            Self::Fret => "Marchandises transportees et reparties dans la cale du navire.",
+            Self::Exclusif => {
+                "Regles qui reservent le commerce colonial a certains ports et intermediaires."
+            }
+            Self::Amer => "Repere visible de loin, qui aide le marin a se situer.",
+            Self::Flibustier => {
+                "Aventurier maritime des Antilles, entre course, commerce et alliances variables."
+            }
+            Self::LettreDeMarque => {
+                "Mandat autorisant une capture contre des ennemis designes, jamais une permission universelle."
+            }
+            Self::ChassePartie => {
+                "Accord d'equipage fixant les parts, les frais et les devoirs de chacun."
+            }
+        }
+    }
+
+    pub const fn in_game(self) -> &'static str {
+        match self {
+            Self::Cabotage => "Naviguer entre les trois ports avec une cargaison.",
+            Self::Fret => "La cale compte 30 places : chaque achat occupe le navire.",
+            Self::Exclusif => "Chaque port a son stock et ses prix : comparez avant de partir.",
+            Self::Amer => "Le phare de Port-Phare signale l'entree du port.",
+            Self::Flibustier => "Port-Anse achete et vend selon ses propres besoins.",
+            Self::LettreDeMarque => "L'epave du Cormoran a conserve un mandat manuscrit.",
+            Self::ChassePartie => "Le tonneau a la derive contenait un accord d'equipage.",
+        }
+    }
+
+    pub const fn source(self) -> &'static str {
+        match self {
+            Self::Cabotage => "A bord, a Port-Brise",
+            Self::Fret => "Au marche, au premier achat",
+            Self::Exclusif => "Au marche de Port-Brise",
+            Self::Amer => "En approchant de Port-Phare",
+            Self::Flibustier => "En approchant de Port-Anse",
+            Self::LettreDeMarque => "Sur l'epave du Cormoran",
+            Self::ChassePartie => "Sur le tonneau a la derive",
+        }
+    }
+}
+
+const LORE_COUNT: usize = Lore::ALL.len();
+pub const NOTICE_MS: u64 = 6000;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub title: &'static str,
+    pub text: String,
+    pub remaining_ms: u64,
+}
+
+fn initial_lore() -> [bool; LORE_COUNT] {
+    let mut known = [false; LORE_COUNT];
+    known[Lore::Cabotage.index()] = true;
+    known
+}
+
 pub struct App {
     pub sim: Simulation,
     pub paused: bool,
     pub chart_open: bool,
+    pub intro: bool,
+    pub journal_open: bool,
     pub economy: Economy,
     first_voyage: FirstVoyage,
+    /// Total purchase cost of the goods currently in the hold, per good.
+    /// Presentation/bookkeeping only: economic rules stay in `Economy`.
+    cargo_cost: [u64; 3],
+    known_lore: [bool; LORE_COUNT],
+    pub sea_sites: [bool; SEA_SITES.len()],
+    pub notice: Option<Notice>,
     pub market_port: Option<usize>,
     pub market_good: usize,
     pub market_side: Side,
@@ -126,9 +237,62 @@ pub struct App {
     gamepad: Option<usize>,
 }
 
+impl Default for App {
+    fn default() -> Self {
+        Self {
+            sim: Simulation::default(),
+            paused: false,
+            chart_open: false,
+            intro: false,
+            journal_open: false,
+            economy: Economy::default(),
+            first_voyage: FirstVoyage::default(),
+            cargo_cost: [0; 3],
+            known_lore: initial_lore(),
+            sea_sites: [false; SEA_SITES.len()],
+            notice: None,
+            market_port: None,
+            market_good: 0,
+            market_side: Side::Buy,
+            market_quantity: 0,
+            market_feedback: String::new(),
+            wake: VecDeque::new(),
+            navigation_latched: false,
+            accumulator: Duration::ZERO,
+            pending_raise: false,
+            pending_lower: false,
+            gamepad: None,
+        }
+    }
+}
+
 impl App {
+    /// A fresh showcase game opens on a short captain's briefing. Tests and
+    /// embedded simulations can keep using `App::default()` for a ready game.
+    pub fn new_game() -> Self {
+        Self {
+            intro: true,
+            ..Self::default()
+        }
+    }
+
     pub fn first_voyage(&self) -> FirstVoyage {
         self.first_voyage
+    }
+
+    pub fn lore_known(&self, lore: Lore) -> bool {
+        self.known_lore[lore.index()]
+    }
+
+    pub fn known_lore(&self) -> Vec<Lore> {
+        Lore::ALL
+            .into_iter()
+            .filter(|lore| self.lore_known(*lore))
+            .collect()
+    }
+
+    pub fn site_discovered(&self, index: usize) -> bool {
+        self.sea_sites.get(index).copied().unwrap_or(false)
     }
 
     pub fn awaiting_neutral(&self) -> bool {
@@ -154,6 +318,25 @@ impl App {
         )
     }
 
+    fn cost_of_sale(&self, good: usize, quantity: u8) -> u64 {
+        let units = u64::from(self.economy.cargo()[good]);
+        if units == 0 {
+            return 0;
+        }
+        (self.cargo_cost[good] * u64::from(quantity) + units / 2) / units
+    }
+
+    /// Estimated profit of the currently quoted sale, based on the average
+    /// purchase cost of the hold. Presentation only; never used by `Economy`.
+    pub fn market_gain(&self) -> Option<i64> {
+        if self.market_side != Side::Sell {
+            return None;
+        }
+        let quote = self.market_quote().ok()?;
+        let cost = self.cost_of_sale(self.market_good, self.market_quantity);
+        Some(quote.total() as i64 - cost as i64)
+    }
+
     fn close_market(&mut self) {
         self.market_port = None;
         self.navigation_latched = true;
@@ -171,9 +354,10 @@ impl App {
         if controls.market_row != 0 || controls.market_quantity != 0 || controls.market_side {
             self.market_good = (self.market_good as i8 + controls.market_row.signum())
                 .rem_euclid(GOODS.len() as i8) as usize;
+            let step = if controls.market_fast { 5 } else { 1 };
             self.market_quantity = (i16::from(self.market_quantity)
-                + i16::from(controls.market_quantity.signum()))
-            .clamp(1, i16::from(CAPACITY)) as u8;
+                + i16::from(controls.market_quantity.signum()) * step)
+                .clamp(1, i16::from(CAPACITY)) as u8;
             if controls.market_side {
                 self.market_side = match self.market_side {
                     Side::Buy => Side::Sell,
@@ -185,35 +369,122 @@ impl App {
             return;
         }
         if controls.market {
+            let side = self.market_side;
+            let good = self.market_good;
+            let quantity = self.market_quantity;
+            let sale_cost = self.cost_of_sale(good, quantity);
             self.market_feedback = match self.market_quote() {
                 Ok(quote) => match self.economy.execute(quote) {
                     Ok(()) => {
+                        match side {
+                            Side::Buy => {
+                                self.cargo_cost[good] =
+                                    self.cargo_cost[good].saturating_add(quote.total());
+                            }
+                            Side::Sell => {
+                                self.cargo_cost[good] =
+                                    self.cargo_cost[good].saturating_sub(sale_cost);
+                            }
+                        }
                         // market_quote checked that the ship is docked at this port.
                         if let Some(port) = self.market_port {
-                            self.first_voyage.record(
-                                port,
-                                self.market_good,
-                                self.market_side,
-                                self.market_quantity,
-                            );
+                            let before = self.first_voyage;
+                            self.first_voyage.record(port, good, side, quantity);
+                            if matches!(self.first_voyage, FirstVoyage::Complete { .. })
+                                && !matches!(before, FirstVoyage::Complete { .. })
+                            {
+                                if let FirstVoyage::Complete {
+                                    destination, sold, ..
+                                } = self.first_voyage
+                                {
+                                    self.notice = Some(Notice {
+                                        title: "PREMIER VOYAGE ACCOMPLI",
+                                        text: format!(
+                                            "{} {} VENDUS A {}",
+                                            sold, GOODS[good], PORTS[destination].name
+                                        ),
+                                        remaining_ms: NOTICE_MS,
+                                    });
+                                }
+                            } else if side == Side::Buy {
+                                self.unlock_lore(Lore::Fret, "NOUVELLE NOTION");
+                            }
                         }
-                        format!(
-                            "{} {} {} : {} OR",
-                            if self.market_side == Side::Buy {
-                                "ACHAT"
-                            } else {
-                                "VENTE"
-                            },
-                            self.market_quantity,
-                            GOODS[self.market_good],
-                            quote.total()
-                        )
+                        match side {
+                            Side::Buy => {
+                                format!("ACHAT {quantity} {} : {} OR", GOODS[good], quote.total())
+                            }
+                            Side::Sell => {
+                                let gain = quote.total() as i64 - sale_cost as i64;
+                                format!(
+                                    "VENTE {quantity} {} : {} OR ({gain:+} OR)",
+                                    GOODS[good],
+                                    quote.total()
+                                )
+                            }
+                        }
                     }
                     Err(error) => error.message().to_owned(),
                 },
                 Err(error) => error.message().to_owned(),
             };
         }
+    }
+
+    fn unlock_lore(&mut self, lore: Lore, title: &'static str) {
+        let index = lore.index();
+        if self.known_lore[index] {
+            return;
+        }
+        self.known_lore[index] = true;
+        self.notice = Some(Notice {
+            title,
+            text: lore.title().to_owned(),
+            remaining_ms: NOTICE_MS,
+        });
+    }
+
+    fn discover_site(&mut self, index: usize) {
+        if self.sea_sites[index] {
+            return;
+        }
+        self.sea_sites[index] = true;
+        let site = SEA_SITES[index];
+        let lore = match site.kind {
+            crate::navigation::SeaSiteKind::Barrel => Lore::ChassePartie,
+            crate::navigation::SeaSiteKind::Wreck => Lore::LettreDeMarque,
+        };
+        let was_known = self.known_lore[lore.index()];
+        self.known_lore[lore.index()] = true;
+        if !was_known {
+            self.notice = Some(Notice {
+                title: "DECOUVERTE EN MER",
+                text: site.name.to_owned(),
+                remaining_ms: NOTICE_MS,
+            });
+        }
+    }
+
+    fn reset(&mut self) {
+        self.sim = Simulation::default();
+        self.economy = Economy::default();
+        self.first_voyage = FirstVoyage::default();
+        self.cargo_cost = [0; 3];
+        self.intro = false;
+        self.journal_open = false;
+        self.known_lore = initial_lore();
+        self.sea_sites = [false; SEA_SITES.len()];
+        self.notice = None;
+        self.market_port = None;
+        self.market_good = 0;
+        self.market_side = Side::Buy;
+        self.market_quantity = 0;
+        self.market_feedback.clear();
+        self.paused = false;
+        self.chart_open = false;
+        self.navigation_latched = false;
+        self.wake.clear();
+        self.clear_pending();
     }
 
     pub fn read_controls(&mut self, input: &Input) -> Controls {
@@ -245,6 +516,7 @@ impl App {
             pause: pressed(Key::Escape, GamepadButton::Start),
             reset: pressed(Key::R, GamepadButton::Select),
             chart: pressed(Key::M, GamepadButton::West),
+            journal: pressed(Key::H, GamepadButton::North),
             market: pressed(Key::Enter, GamepadButton::South),
             market_close: self.gamepad.is_some_and(|id| {
                 input
@@ -256,6 +528,13 @@ impl App {
                 - i8::from(pressed(Key::Up, GamepadButton::DPadUp)),
             market_quantity: i8::from(pressed(Key::Right, GamepadButton::DPadRight))
                 - i8::from(pressed(Key::Left, GamepadButton::DPadLeft)),
+            market_fast: input.key(Key::LeftShift).held()
+                || input.key(Key::RightShift).held()
+                || self.gamepad.is_some_and(|id| {
+                    [GamepadButton::LeftShoulder, GamepadButton::RightShoulder]
+                        .iter()
+                        .any(|&button| input.gamepad_button(GamepadId::new(id), button).held())
+                }),
             nautical_held: [Key::Left, Key::Right, Key::Up, Key::Down]
                 .iter()
                 .any(|&key| input.key(key).held())
@@ -273,23 +552,38 @@ impl App {
 
     pub fn advance(&mut self, delta: Duration, mut controls: Controls) {
         if controls.reset {
-            self.sim = Simulation::default();
-            self.economy = Economy::default();
-            self.first_voyage = FirstVoyage::default();
-            self.market_port = None;
-            self.market_good = 0;
-            self.market_side = Side::Buy;
-            self.market_quantity = 0;
-            self.market_feedback.clear();
-            self.paused = false;
-            self.chart_open = false;
-            self.navigation_latched = false;
-            self.wake.clear();
-            self.clear_pending();
+            self.reset();
+            return;
+        }
+        if self.intro {
+            if controls.market
+                || controls.pause
+                || controls.chart
+                || controls.journal
+                || controls.raise
+            {
+                self.intro = false;
+                self.navigation_latched = true;
+                self.clear_pending();
+            }
             return;
         }
         if self.market_port.is_some() {
             self.advance_market(controls);
+            return;
+        }
+        if self.journal_open {
+            if controls.journal || controls.pause {
+                self.journal_open = false;
+                self.navigation_latched = true;
+                self.clear_pending();
+            }
+            return;
+        }
+        if controls.journal && !self.chart_open {
+            self.journal_open = true;
+            self.navigation_latched = true;
+            self.clear_pending();
             return;
         }
         if controls.chart || (self.chart_open && controls.pause) {
@@ -319,8 +613,22 @@ impl App {
             self.market_side = Side::Buy;
             self.market_quantity = 1;
             self.market_feedback.clear();
+            if port == 0 {
+                self.unlock_lore(Lore::Exclusif, "NOUVELLE NOTION");
+            }
             self.clear_pending();
             return;
+        }
+        if let Some(notice) = self.notice.as_mut() {
+            let elapsed = delta.as_millis().min(u128::from(u64::MAX)) as u64;
+            notice.remaining_ms = notice.remaining_ms.saturating_sub(elapsed);
+        }
+        if self
+            .notice
+            .as_ref()
+            .is_some_and(|notice| notice.remaining_ms == 0)
+        {
+            self.notice = None;
         }
         if self.navigation_latched {
             if !controls.nautical_held && controls.rudder == 0 && !controls.raise && !controls.lower
@@ -353,6 +661,22 @@ impl App {
             for (port, (&before, &after)) in before_ports.iter().zip(&after_ports).enumerate() {
                 if !before && after {
                     self.economy.observe(port);
+                    match port {
+                        1 => self.unlock_lore(Lore::Amer, "NOUVELLE NOTION"),
+                        2 => self.unlock_lore(Lore::Flibustier, "NOUVELLE NOTION"),
+                        _ => {}
+                    }
+                }
+            }
+            for (index, site) in SEA_SITES.iter().enumerate() {
+                if self.sea_sites[index] {
+                    continue;
+                }
+                let dx = self.sim.position[0] - site.position[0] * SCALE;
+                let dy = self.sim.position[1] - site.position[1] * SCALE;
+                let radius = DISCOVERY_RADIUS * SCALE;
+                if dx * dx + dy * dy <= radius * radius {
+                    self.discover_site(index);
                 }
             }
             if self.sim.position != previous && self.sim.ticks.is_multiple_of(3) {
@@ -418,10 +742,7 @@ mod first_voyage_tests {
         voyage.record(0, 0, Side::Sell, 1);
         assert_eq!(voyage, FirstVoyage::Prepare);
         voyage.record(2, 2, Side::Buy, 1);
-        assert!(matches!(
-            voyage,
-            FirstVoyage::Carrying { origin: 2, .. }
-        ));
+        assert!(matches!(voyage, FirstVoyage::Carrying { origin: 2, .. }));
     }
 
     #[test]

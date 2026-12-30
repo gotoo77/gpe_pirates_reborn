@@ -23,6 +23,6 @@ pub fn start() -> Result<(), EngineError> {
             window_width: WIDTH * 3 / 2,
             window_height: HEIGHT * 3 / 2,
         },
-        app::App::default(),
+        app::App::new_game(),
     )
 }

@@ -3,7 +3,7 @@ use gotoo_pixel_engine::{Framebuffer, Pixel};
 use gpe_pirates_reborn::{
     app::{App, Controls},
     draw,
-    navigation::{HEIGHT, SCALE, WIDTH},
+    navigation::{HEIGHT, PORTS, SCALE, SEA_SITES, WIDTH},
 };
 use std::{
     fs,
@@ -93,6 +93,113 @@ fn main() -> io::Result<()> {
     );
     draw::scene(&mut fb, &market);
     save(dir, "p2x2-market-sell", &fb)?;
+
+    // New first-voyage experience captures.
+    let intro = App::new_game();
+    draw::scene(&mut fb, &intro);
+    save(dir, "p3-intro", &fb)?;
+
+    let mut voyage = App::default();
+    voyage.advance(Duration::ZERO, confirm);
+    for _ in 0..7 {
+        voyage.advance(
+            Duration::ZERO,
+            Controls {
+                market_quantity: 1,
+                ..Controls::default()
+            },
+        );
+    }
+    voyage.advance(Duration::ZERO, confirm);
+    voyage.advance(
+        Duration::ZERO,
+        Controls {
+            market_close: true,
+            ..Controls::default()
+        },
+    );
+    voyage.advance(Duration::from_millis(20), Controls::default());
+    draw::scene(&mut fb, &voyage);
+    save(dir, "p3-notice-fret", &fb)?;
+
+    // Discover the drifting barrel on the way out of Port-Brise.
+    voyage.sim.position = [
+        SEA_SITES[0].position[0] * SCALE,
+        SEA_SITES[0].position[1] * SCALE,
+    ];
+    voyage.sim.ports_inside = [false; 3];
+    voyage.sim.sails = true;
+    voyage.sim.ticks = 40;
+    voyage.advance(Duration::from_millis(20), Controls::default());
+    draw::scene(&mut fb, &voyage);
+    save(dir, "p3-discovery-barrel", &fb)?;
+
+    // Complete a real sale in Port-Phare, then capture the arrival and market.
+    voyage.sim.position = [PORTS[1].position[0] * SCALE, PORTS[1].position[1] * SCALE];
+    voyage.sim.ports_inside = [false; 3];
+    voyage.sim.sails = true;
+    voyage.advance(Duration::from_millis(20), Controls::default());
+    assert_eq!(voyage.docked_port(), Some(1));
+    voyage.advance(Duration::ZERO, confirm);
+    voyage.advance(
+        Duration::ZERO,
+        Controls {
+            market_side: true,
+            ..Controls::default()
+        },
+    );
+    for _ in 0..7 {
+        voyage.advance(
+            Duration::ZERO,
+            Controls {
+                market_quantity: 1,
+                ..Controls::default()
+            },
+        );
+    }
+    draw::scene(&mut fb, &voyage);
+    save(dir, "p3-market-phare-sell", &fb)?;
+    voyage.advance(Duration::ZERO, confirm);
+    voyage.advance(
+        Duration::ZERO,
+        Controls {
+            market_close: true,
+            ..Controls::default()
+        },
+    );
+    voyage.advance(Duration::from_millis(20), Controls::default());
+    draw::scene(&mut fb, &voyage);
+    save(dir, "p3-voyage-complete", &fb)?;
+
+    // Discover the wreck and display the captain's log.
+    voyage.sim.position = [
+        SEA_SITES[1].position[0] * SCALE,
+        SEA_SITES[1].position[1] * SCALE,
+    ];
+    voyage.sim.ports_inside = [false; 3];
+    voyage.sim.sails = true;
+    voyage.advance(Duration::from_millis(20), Controls::default());
+    voyage.journal_open = true;
+    draw::scene(&mut fb, &voyage);
+    save(dir, "p3-journal", &fb)?;
+    voyage.journal_open = false;
+
+    voyage.sim.position = [PORTS[2].position[0] * SCALE, PORTS[2].position[1] * SCALE];
+    voyage.sim.ports_inside = [false; 3];
+    voyage.advance(Duration::from_millis(20), Controls::default());
+    voyage.journal_open = true;
+    draw::scene(&mut fb, &voyage);
+    save(dir, "p3-journal-complete", &fb)?;
+    voyage.journal_open = false;
+
+    voyage.chart_open = true;
+    draw::scene(&mut fb, &voyage);
+    save(dir, "p3-chart-discovered", &fb)?;
+    voyage.chart_open = false;
+
+    voyage.paused = true;
+    draw::scene(&mut fb, &voyage);
+    save(dir, "p3-pause", &fb)?;
     println!("CPU captures: {}", dir.display());
     Ok(())
 }

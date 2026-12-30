@@ -144,20 +144,54 @@ pub const ISLANDS: [Island; 4] = [
 #[derive(Clone, Copy, Debug)]
 pub struct Port {
     pub name: &'static str,
+    pub title: &'static str,
+    pub motto: &'static str,
     pub position: [i64; 2],
 }
 pub const PORTS: [Port; 3] = [
     Port {
         name: "PORT-BRISE",
+        title: "COMPTOIR SUCRIER",
+        motto: "Les quais sentent la melasse et le goudron.",
         position: [320, 280],
     },
     Port {
         name: "PORT-PHARE",
+        title: "HAVRE DES CHARPENTIERS",
+        motto: "On y travaille le bois au rythme des marees.",
         position: [1088, 288],
     },
     Port {
         name: "PORT-ANSE",
+        title: "ATELIER DES OUTILS",
+        motto: "Les forges y battent avant le lever du soleil.",
         position: [736, 640],
+    },
+];
+/// Fixed points of interest in open water. They never block sailing and never
+/// alter the economy; passing close to one reveals a journal entry once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeaSiteKind {
+    Wreck,
+    Barrel,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct SeaSite {
+    pub name: &'static str,
+    pub kind: SeaSiteKind,
+    pub position: [i64; 2],
+}
+pub const DISCOVERY_RADIUS: i64 = 30;
+pub const SEA_SITES: [SeaSite; 2] = [
+    SeaSite {
+        name: "LE TONNEAU A LA DERIVE",
+        kind: SeaSiteKind::Barrel,
+        position: [480, 400],
+    },
+    SeaSite {
+        name: "L'EPAVE DU CORMORAN",
+        kind: SeaSiteKind::Wreck,
+        position: [1240, 640],
     },
 ];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

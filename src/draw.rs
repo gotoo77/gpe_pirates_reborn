@@ -1,10 +1,10 @@
 //! Original, code-drawn maritime pixel art. No presentation value enters physics.
 use crate::{
-    app::{App, FirstVoyage},
+    app::{App, FirstVoyage, NOTICE_MS},
     economy::{CAPACITY, GOODS, Side},
     navigation::{
-        HEADING_NAMES, HEADINGS, HUD_HEIGHT, ISLANDS, PORTS, SCALE, WORLD, camera_for,
-        land_contains,
+        HEADING_NAMES, HEADINGS, HUD_HEIGHT, ISLANDS, PORTS, SCALE, SEA_SITES, SeaSiteKind, WORLD,
+        camera_for, land_contains,
     },
 };
 use gotoo_pixel_engine::{Framebuffer, Image, Pixel};
@@ -373,7 +373,7 @@ fn ports(fb: &mut Framebuffer, cx: i32, cy: i32, sea_h: i32, ticks: u64) {
                 },
             );
         }
-        if (10..sea_h - 18).contains(&(y + 31)) {
+        if (10..sea_h - 28).contains(&(y + 31)) {
             let tw = Framebuffer::text_size(port.name, 1).0 as i32;
             label(
                 fb,
@@ -382,7 +382,125 @@ fn ports(fb: &mut Framebuffer, cx: i32, cy: i32, sea_h: i32, ticks: u64) {
                 port.name,
                 PAPER,
             );
+            let title_w = Framebuffer::text_size(port.title, 1).0 as i32;
+            label(
+                fb,
+                (x - title_w / 2).clamp(4, fb.width() as i32 - title_w - 4),
+                y + 42,
+                port.title,
+                GOLD,
+            );
         }
+    }
+}
+
+fn sea_sites(fb: &mut Framebuffer, app: &App, cx: i32, cy: i32, sea_h: i32) {
+    let ticks = app.sim.ticks;
+    for (index, site) in SEA_SITES.iter().enumerate() {
+        let x = site.position[0] as i32 - cx;
+        let y = site.position[1] as i32 - cy;
+        if x < -40 || x > fb.width() as i32 + 40 || y < -30 || y > sea_h + 30 {
+            continue;
+        }
+        let discovered = app.site_discovered(index);
+        match site.kind {
+            SeaSiteKind::Barrel => {
+                if discovered {
+                    continue;
+                }
+                let bob = (ticks / 14 % 3) as i32 - 1;
+                let by = y + bob;
+                fb.draw_line(x - 12, by + 6, x + 10, by + 6, FOAM);
+                fb.draw_line(x - 8, by + 8, x + 6, by + 8, Pixel::rgb(56, 145, 151));
+                fb.fill_rect(x - 5, by - 5, 10, 10, WOOD);
+                fb.fill_rect(x - 4, by - 5, 8, 10, Pixel::rgb(144, 88, 47));
+                fb.draw_line(x - 5, by - 3, x + 4, by - 3, GOLD);
+                fb.draw_line(x - 5, by + 2, x + 4, by + 2, GOLD);
+                fb.draw_line(x - 1, by - 5, x - 1, by + 4, WOOD);
+            }
+            SeaSiteKind::Wreck => {
+                fb.draw_line(x - 14, y + 6, x + 12, y + 6, FOAM);
+                fb.draw_line(x - 9, y + 9, x + 5, y + 9, Pixel::rgb(56, 145, 151));
+                fb.draw_line(x - 2, y + 5, x + 4, y - 15, WOOD);
+                fb.draw_line(x - 1, y + 5, x + 5, y - 15, Pixel::rgb(144, 88, 47));
+                fb.draw_line(x - 4, y - 6, x + 12, y - 12, Pixel::rgb(119, 58, 39));
+                if !discovered {
+                    fb.fill_rect(x + 2, y - 13, 7, 5, Pixel::rgb(200, 185, 150));
+                    fb.fill_rect(x + 4, y - 11, 4, 3, PAPER);
+                }
+            }
+        }
+        let dx = site.position[0] * SCALE - app.sim.position[0];
+        let dy = site.position[1] * SCALE - app.sim.position[1];
+        let distance = (dx * dx + dy * dy).isqrt() / SCALE;
+        if distance < 180 {
+            let tw = Framebuffer::text_size(site.name, 1).0 as i32;
+            label(
+                fb,
+                (x - tw / 2).clamp(4, fb.width() as i32 - tw - 4),
+                y - 22,
+                site.name,
+                if discovered { MUTED } else { GOLD },
+            );
+        }
+        if !discovered && (ticks / 10 + index as u64).is_multiple_of(4) {
+            fb.draw(x + 14, y - 10, PAPER);
+            fb.draw(x + 13, y - 9, GOLD);
+            fb.draw(x + 15, y - 9, GOLD);
+            fb.draw(x + 14, y - 8, GOLD);
+        }
+    }
+}
+
+fn port_edge_markers(fb: &mut Framebuffer, app: &App, cx: i32, cy: i32, sea_h: i32) {
+    let w = fb.width() as i32;
+    for port in PORTS {
+        let sx = port.position[0] as i32 - cx;
+        let sy = port.position[1] as i32 - cy;
+        if (48..w - 48).contains(&sx) && (72..sea_h - 42).contains(&sy) {
+            continue;
+        }
+        let dx = port.position[0] * SCALE - app.sim.position[0];
+        let dy = port.position[1] * SCALE - app.sim.position[1];
+        let distance = (dx * dx + dy * dy).isqrt() / SCALE;
+        let text = format!("{} {} u", port.name, distance);
+        let tw = Framebuffer::text_size(&text, 1).0 as i32;
+        let bx = (sx - tw / 2 - 6).clamp(4, w - tw - 16);
+        let by = (sy - 7).clamp(70, sea_h - 22);
+        fb.fill_rect(bx, by, tw as u32 + 12, 15, INK);
+        fb.draw_rect(bx, by, tw as u32 + 12, 15, GOLD);
+        let dir_x = if sx < 0 {
+            -1
+        } else if sx > w {
+            1
+        } else {
+            0
+        };
+        let dir_y = if sy < 70 {
+            -1
+        } else if sy > sea_h {
+            1
+        } else {
+            0
+        };
+        if dir_x != 0 {
+            fb.fill_rect(
+                if dir_x < 0 { bx + 3 } else { bx + tw + 6 },
+                by + 6,
+                3,
+                3,
+                GOLD,
+            );
+        } else if dir_y != 0 {
+            fb.fill_rect(
+                bx + tw / 2 + 3,
+                if dir_y < 0 { by + 3 } else { by + 10 },
+                3,
+                3,
+                GOLD,
+            );
+        }
+        fb.draw_text(bx + 6, by + 4, &text, PAPER);
     }
 }
 
@@ -474,10 +592,18 @@ fn voyage_hint(app: &App) -> String {
     }
 }
 
+fn voyage_step(app: &App) -> &'static str {
+    match app.first_voyage() {
+        FirstVoyage::Prepare => "AU PORT : ENTREE POUR OUVRIR LE MARCHE",
+        FirstVoyage::Carrying { .. } => "EN MER : HAUT POUR HISSER, GAUCHE/DROITE POUR TOURNER",
+        FirstVoyage::Complete { .. } => "LIBRE : EXPLOREZ, VENDEZ, SUIVEZ LES PISTES",
+    }
+}
+
 fn voyage_panel(fb: &mut Framebuffer, app: &App) {
     let complete = matches!(app.first_voyage(), FirstVoyage::Complete { .. });
-    fb.fill_rect(12, 8, 420, 41, INK);
-    fb.draw_rect(12, 8, 420, 41, GOLD);
+    fb.fill_rect(12, 8, 420, 54, INK);
+    fb.draw_rect(12, 8, 420, 54, GOLD);
     fb.draw_text_scaled(
         22,
         14,
@@ -490,6 +616,25 @@ fn voyage_panel(fb: &mut Framebuffer, app: &App) {
         GOLD,
     );
     fb.draw_text(22, 34, &voyage_hint(app), PAPER);
+    fb.draw_text(22, 47, voyage_step(app), MUTED);
+}
+
+fn notice_banner(fb: &mut Framebuffer, app: &App) {
+    let Some(notice) = &app.notice else {
+        return;
+    };
+    let width = 490;
+    let x = fb.width() as i32 - width - 12;
+    let y = 8;
+    fb.fill_rect(x, y, width as u32, 54, INK);
+    fb.draw_rect(x, y, width as u32, 54, GOLD);
+    fb.fill_rect(x + 1, y + 1, (width - 2) as u32, 2, Pixel::rgb(57, 76, 73));
+    fb.draw_text_scaled(x + 12, y + 9, notice.title, 2, GOLD);
+    fb.draw_text(x + 12, y + 29, &notice.text, PAPER);
+    fb.draw_text(x + 12, y + 42, "H : JOURNAL DE BORD", MUTED);
+    let progress = (notice.remaining_ms.min(NOTICE_MS) * 90 / NOTICE_MS) as u32;
+    fb.fill_rect(x + width - 102, y + 12, 90, 4, PANEL);
+    fb.fill_rect(x + width - 102, y + 12, progress, 4, GOLD);
 }
 
 fn hud(fb: &mut Framebuffer, app: &App) {
@@ -634,11 +779,16 @@ fn hud(fb: &mut Framebuffer, app: &App) {
         if app.chart_open {
             "M / WEST / ECHAP : RETOUR | RELACHER BARRE / VOILES"
         } else {
-            "FLECHES BARRE/VOILES | ECHAP PAUSE | M CARTE | R RESET"
+            "FLECHES BARRE/VOILES | ECHAP PAUSE | M CARTE | H JOURNAL | R RESET"
         },
         PAPER,
     );
-    fb.draw_text(650, y + 73, "PAD: D-PAD | WEST CARTE", MUTED);
+    fb.draw_text(
+        650,
+        y + 73,
+        "PAD: D-PAD | WEST CARTE | NORTH JOURNAL",
+        MUTED,
+    );
 }
 
 fn chart(fb: &mut Framebuffer, app: &App) {
@@ -684,10 +834,23 @@ fn chart(fb: &mut Framebuffer, app: &App) {
     fb.draw_rect(ox - 1, oy - 1, map_w as u32 + 2, map_h as u32 + 2, GOLD);
     label(fb, ox, 16, "ARCHIPEL DES TROIS VENTS", PAPER);
     label(fb, ox + map_w - 119, 16, "CARTE / PAUSE", GOLD);
+    for (index, site) in SEA_SITES.iter().enumerate() {
+        let [x, y] = project(site.position);
+        if app.site_discovered(index) {
+            fb.fill_circle(x, y, 2, GOLD);
+            label(fb, x - 36, y + 9, site.name, GOLD);
+        } else {
+            fb.draw_circle(x, y, 5, GOLD);
+            label(fb, x - 2, y - 4, "?", PAPER);
+        }
+    }
     for port in PORTS {
         let [x, y] = project(port.position);
         fb.fill_circle(x, y, 3, GOLD);
-        label(fb, x - 26, y + 10, port.name, PAPER);
+        let name_w = Framebuffer::text_size(port.name, 1).0 as i32;
+        let title_w = Framebuffer::text_size(port.title, 1).0 as i32;
+        label(fb, x - name_w / 2, y + 10, port.name, PAPER);
+        label(fb, x - title_w / 2, y + 20, port.title, MUTED);
     }
     let p = project(app.sim.position.map(|v| v / SCALE));
     fb.draw_circle(p[0], p[1], 17, PAPER);
@@ -891,7 +1054,7 @@ fn market_order(fb: &mut Framebuffer, app: &App) {
         fb.draw_rect(x, 120, 250, 34, GOLD);
         fb.draw_text_scaled(x + 14, 130, name, 2, if active { INK } else { PAPER });
     }
-    fb.draw_text(408, 165, "QUANTITE (GAUCHE / DROITE)", MUTED);
+    fb.draw_text(408, 165, "QUANTITE (GAUCHE/DROITE, MAJ x5)", MUTED);
     fb.draw_text(
         680,
         165,
@@ -915,7 +1078,10 @@ fn market_order(fb: &mut Framebuffer, app: &App) {
             };
             coin(fb, 682, 196);
             fb.draw_text_scaled(700, 185, &q.total().to_string(), 3, GOLD);
-            fb.draw_text_scaled(408, 226, &format!("OR APRES : {after}"), 2, PAPER);
+            let gain = app
+                .market_gain()
+                .map_or_else(String::new, |gain| format!("   GAIN : {gain:+} OR"));
+            fb.draw_text_scaled(408, 226, &format!("OR APRES : {after}{gain}"), 2, PAPER);
         }
         Err(error) => {
             fb.draw_text_scaled(680, 185, "--", 3, MUTED);
@@ -1004,6 +1170,8 @@ fn market(fb: &mut Framebuffer, app: &App, port: usize) {
     fb.draw_line(0, 69, 959, 69, GOLD);
     fb.draw_text_scaled(20, 12, "MARCHE", 3, PAPER);
     fb.draw_text_scaled(20, 44, PORTS[port].name, 2, PAPER);
+    let name_w = Framebuffer::text_size(PORTS[port].name, 2).0 as i32;
+    fb.draw_text(20 + name_w + 12, 49, PORTS[port].title, GOLD);
     coin(fb, 608, 22);
     fb.draw_text_scaled(626, 12, &format!("{} OR", e.cash()), 2, GOLD);
     fb.draw_text(626, 47, &format!("JOUR {}", e.day()), PAPER);
@@ -1015,20 +1183,158 @@ fn market(fb: &mut Framebuffer, app: &App, port: usize) {
     market_logbook(fb, app, port);
     fb.draw_text_scaled(20, 506, "HAUT/BAS : CHOISIR", 2, PAPER);
     fb.draw_text_scaled(392, 506, "ECHAP / EAST / START : QUITTER", 2, PAPER);
-    fb.draw_text(20, 528, "R / SELECT : RECOMMENCER", MUTED);
+    fb.draw_text(
+        20,
+        528,
+        "MAJ+GAUCHE/DROITE : x5 | R : NOUVELLE PARTIE",
+        MUTED,
+    );
     fb.draw_text(392, 528, &voyage_hint(app), GOLD);
 }
 
-pub fn scene(fb: &mut Framebuffer, app: &App) {
-    if let Some(port) = app.market_port {
-        market(fb, app, port);
-        return;
+fn journal(fb: &mut Framebuffer, app: &App) {
+    fb.clear(INK);
+    fb.fill_rect(0, 0, 960, 70, WOOD);
+    fb.draw_line(0, 69, 959, 69, GOLD);
+    fb.draw_text_scaled(20, 12, "JOURNAL DE BORD", 3, PAPER);
+    fb.draw_text_scaled(720, 28, "H / NORTH : FERMER", 2, MUTED);
+    fb.draw_text(
+        20,
+        80,
+        "NOTIONS RENCONTREES - ELLES S'ECLAIRCISSENT AU FIL DU VOYAGE",
+        MUTED,
+    );
+    let known = app.known_lore();
+    for (row, lore) in known.iter().enumerate() {
+        let y = 96 + row as i32 * 57;
+        if y + 52 > fb.height() as i32 - 32 {
+            break;
+        }
+        fb.fill_rect(24, y + 3, 912, 52, MARKET_SHADOW);
+        fb.fill_rect(20, y, 912, 52, MARKET_CARD);
+        fb.draw_rect(20, y, 912, 52, MUTED);
+        fb.fill_rect(20, y, 5, 52, GOODS_COLOR[row % GOODS_COLOR.len()]);
+        fb.draw_text_scaled(38, y + 6, lore.title(), 2, GOLD);
+        let source_w = Framebuffer::text_size(lore.source(), 1).0 as i32;
+        fb.draw_text(920 - source_w, y + 10, lore.source(), MUTED);
+        fb.draw_text(38, y + 25, lore.definition(), PAPER);
+        fb.draw_text(
+            38,
+            y + 38,
+            &format!("DANS LE JEU : {}", lore.in_game()),
+            MUTED,
+        );
     }
-    if app.chart_open {
-        chart(fb, app);
-        hud(fb, app);
-        return;
+    fb.draw_text_scaled(20, 500, "H / NORTH / ECHAP : RETOUR", 2, PAPER);
+    fb.draw_text(430, 506, &voyage_hint(app), GOLD);
+    fb.draw_text(
+        20,
+        522,
+        "CHAQUE NOTION S'AJOUTE ICI QUAND VOUS LA RENCONTREZ EN JOUANT.",
+        MUTED,
+    );
+}
+
+fn intro(fb: &mut Framebuffer, app: &App) {
+    let x = 96;
+    let y = 54;
+    let w = 768;
+    let h = 330;
+    fb.fill_rect(x + 5, y + 5, w as u32, h as u32, Pixel::rgb(5, 15, 21));
+    fb.fill_rect(x, y, w as u32, h as u32, INK);
+    fb.draw_rect(x, y, w as u32, h as u32, GOLD);
+    fb.draw_rect(
+        x + 4,
+        y + 4,
+        (w - 8) as u32,
+        (h - 8) as u32,
+        Pixel::rgb(57, 76, 73),
+    );
+    fb.draw_text_scaled(x + 32, y + 22, "PIRATES REBORN", 4, PAPER);
+    fb.draw_text_scaled(
+        x + 32,
+        y + 66,
+        "PREMIER VOYAGE - ARCHIPEL DES TROIS VENTS",
+        2,
+        GOLD,
+    );
+    fb.draw_line(x + 32, y + 94, x + w - 33, y + 94, Pixel::rgb(57, 76, 73));
+    fb.draw_text_scaled(
+        x + 32,
+        y + 108,
+        "VOUS ETES CAPITAINE D'UN NAVIRE MARCHAND.",
+        2,
+        PAPER,
+    );
+    let steps = [
+        "1. AU PORT : OUVREZ LE MARCHE (ENTREE) ET ACHETEZ UNE CARGAISON.",
+        "2. EN MER : HISSEZ LES VOILES (HAUT), TOURNEZ (GAUCHE / DROITE).",
+        "3. AILLEURS : VENDEZ-LA DANS UN AUTRE PORT POUR GAGNER DE L'OR.",
+    ];
+    for (index, step) in steps.iter().enumerate() {
+        fb.draw_text(x + 32, y + 136 + index as i32 * 18, step, PAPER);
     }
+    fb.draw_text(
+        x + 32,
+        y + 198,
+        "LE VENT POUSSE VERS L'EST. LE HUD INDIQUE CAP, VITESSE, VENT ET PORT PROCHE.",
+        MUTED,
+    );
+    fb.draw_text(
+        x + 32,
+        y + 214,
+        "H : JOURNAL DE BORD | M : CARTE | ECHAP : PAUSE | R : NOUVELLE PARTIE",
+        MUTED,
+    );
+    fb.fill_rect(x + 32, y + 248, w as u32 - 64, 38, GOLD);
+    fb.draw_text_scaled(x + 48, y + 257, "ENTREE / SOUTH : PRENDRE LA BARRE", 2, INK);
+    if let Some(port) = app.docked_port() {
+        fb.draw_text(x + 32, y + 302, PORTS[port].motto, MUTED);
+    }
+    let hud_y = fb.height() as i32 - HUD_HEIGHT as i32;
+    fb.fill_rect(0, hud_y, fb.width(), HUD_HEIGHT, INK);
+    fb.draw_line(0, hud_y, fb.width() as i32 - 1, hud_y, GOLD);
+    fb.draw_line(0, hud_y + 2, fb.width() as i32 - 1, hud_y + 2, WOOD);
+    fb.draw_text_scaled(20, hud_y + 22, "PIRATES REBORN", 2, GOLD);
+    fb.draw_text(
+        20,
+        hud_y + 52,
+        "UN JEU DE CABOTAGE, DE COMMERCE ET DE DECOUVERTES DANS LES CARAIBES.",
+        PAPER,
+    );
+    fb.draw_text(
+        20,
+        hud_y + 68,
+        "CLAVIER : FLECHES, ENTREE, TAB, H, M, ECHAP, R - MANETTE : D-PAD, SOUTH, NORTH, WEST, START.",
+        MUTED,
+    );
+}
+
+fn pause_panel(fb: &mut Framebuffer, app: &App) {
+    let x = fb.width() as i32 / 2 - 230;
+    let y = 118;
+    fb.fill_rect(x + 4, y + 4, 460, 158, Pixel::rgb(5, 15, 21));
+    fb.fill_rect(x, y, 460, 158, INK);
+    fb.draw_rect(x, y, 460, 158, GOLD);
+    fb.draw_text_scaled(x + 174, y + 14, "PAUSE", 3, GOLD);
+    fb.draw_line(x + 20, y + 50, x + 439, y + 50, Pixel::rgb(57, 76, 73));
+    fb.draw_text(x + 24, y + 62, "FLECHES : BARRE / VOILES", PAPER);
+    fb.draw_text(
+        x + 24,
+        y + 78,
+        "ENTREE : MARCHE (AU PORT) | H : JOURNAL",
+        PAPER,
+    );
+    fb.draw_text(x + 24, y + 94, "M : CARTE | ECHAP : REPRENDRE", PAPER);
+    fb.draw_text(x + 24, y + 110, "R : NOUVELLE PARTIE", PAPER);
+    if let Some(port) = app.docked_port() {
+        fb.draw_text(x + 24, y + 130, PORTS[port].motto, GOLD);
+    } else {
+        fb.draw_text(x + 24, y + 130, &voyage_hint(app), GOLD);
+    }
+}
+
+fn world_view(fb: &mut Framebuffer, app: &App) {
     let sea_h = fb.height() - HUD_HEIGHT;
     let origin = camera_for(app.sim.position, fb.width(), sea_h);
     let cx = ((origin[0] + SCALE / 2).div_euclid(SCALE)) as i32;
@@ -1044,6 +1350,7 @@ pub fn scene(fb: &mut Framebuffer, app: &App) {
     for art in island_art() {
         fb.draw_image(art.origin[0] - cx, art.origin[1] - cy, &art.image);
     }
+    sea_sites(fb, app, cx, cy, sea_h as i32);
     ports(fb, cx, cy, sea_h as i32, app.sim.ticks);
     wake(fb, app, cx, cy);
     for island in ISLANDS {
@@ -1053,16 +1360,46 @@ pub fn scene(fb: &mut Framebuffer, app: &App) {
             label(fb, x, y, island.name, MUTED);
         }
     }
-    voyage_panel(fb, app);
-    if app.paused {
-        let x = fb.width() as i32 / 2 - 42;
-        fb.fill_rect(x - 12, 18, 108, 29, INK);
-        fb.draw_text_scaled(x, 26, "PAUSE", 2, GOLD);
-    }
+}
+
+fn ship_at(fb: &mut Framebuffer, app: &App, cx: i32, cy: i32) {
     let x = ((app.sim.position[0] + SCALE / 2) / SCALE) as i32 - cx;
     let y = ((app.sim.position[1] + SCALE / 2) / SCALE) as i32 - cy;
-    // Draw after every world overlay; camera margins keep it above the HUD.
     ship(fb, x, y, app.sim.heading, app.sim.sails);
+}
+
+pub fn scene(fb: &mut Framebuffer, app: &App) {
+    if let Some(port) = app.market_port {
+        market(fb, app, port);
+        return;
+    }
+    if app.journal_open {
+        journal(fb, app);
+        return;
+    }
+    if app.chart_open {
+        chart(fb, app);
+        hud(fb, app);
+        return;
+    }
+    let sea_h = fb.height() - HUD_HEIGHT;
+    let origin = camera_for(app.sim.position, fb.width(), sea_h);
+    let cx = ((origin[0] + SCALE / 2).div_euclid(SCALE)) as i32;
+    let cy = ((origin[1] + SCALE / 2).div_euclid(SCALE)) as i32;
+    if app.intro {
+        world_view(fb, app);
+        intro(fb, app);
+        return;
+    }
+    world_view(fb, app);
+    port_edge_markers(fb, app, cx, cy, sea_h as i32);
+    voyage_panel(fb, app);
+    notice_banner(fb, app);
+    // Draw after every world overlay; camera margins keep it above the HUD.
+    ship_at(fb, app, cx, cy);
+    if app.paused {
+        pause_panel(fb, app);
+    }
     hud(fb, app);
 }
 
