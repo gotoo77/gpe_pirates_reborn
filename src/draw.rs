@@ -1,6 +1,6 @@
 //! Original, code-drawn maritime pixel art. No presentation value enters physics.
 use crate::{
-    app::{App, FirstVoyage, NOTICE_MS},
+    app::{App, FirstVoyage, Lore, NOTICE_MS},
     economy::{CAPACITY, GOODS, Side},
     navigation::{
         HEADING_NAMES, HEADINGS, HUD_HEIGHT, ISLANDS, PORTS, SCALE, SEA_SITES, SeaSiteKind, WORLD,
@@ -126,6 +126,55 @@ fn palm(fb: &mut Framebuffer, x: i32, y: i32) {
     fb.draw(x, y - 4, GOLD);
 }
 
+fn sugar_canes(fb: &mut Framebuffer, x: i32, y: i32) {
+    fb.fill_rect(x - 10, y + 6, 21, 3, Pixel::rgb(48, 99, 54));
+    for (index, dx) in (-10..=9).step_by(4).enumerate() {
+        let height = 9 + (index % 3) as i32;
+        fb.draw_line(
+            x + dx,
+            y + 6,
+            x + dx + 1,
+            y + 6 - height,
+            Pixel::rgb(82, 145, 57),
+        );
+        fb.draw_line(x + dx + 1, y + 6 - height, x + dx + 2, y + 2 - height, GOLD);
+    }
+}
+
+fn timber_stack(fb: &mut Framebuffer, x: i32, y: i32) {
+    fb.fill_rect(x - 11, y + 5, 23, 3, Pixel::rgb(48, 99, 54));
+    for row in 0..3 {
+        let inset = row % 2;
+        fb.fill_rect(
+            x - 9 + inset,
+            y + 2 - row * 3,
+            16,
+            3,
+            if row % 2 == 0 {
+                Pixel::rgb(144, 88, 47)
+            } else {
+                Pixel::rgb(121, 82, 54)
+            },
+        );
+        fb.draw_line(
+            x - 9 + inset,
+            y + 2 - row * 3,
+            x + 7 + inset,
+            y + 2 - row * 3,
+            WOOD,
+        );
+        fb.draw(x - 8 + inset, y + 3 - row * 3 - 1, PAPER);
+    }
+}
+
+fn forge_mark(fb: &mut Framebuffer, x: i32, y: i32) {
+    fb.fill_rect(x - 9, y + 4, 19, 4, Pixel::rgb(103, 101, 76));
+    fb.fill_rect(x - 6, y - 1, 12, 6, Pixel::rgb(74, 86, 68));
+    fb.fill_rect(x - 3, y - 4, 6, 4, Pixel::rgb(54, 62, 60));
+    fb.draw_line(x - 4, y + 6, x + 4, y + 6, Pixel::rgb(189, 66, 45));
+    fb.fill_rect(x + 8, y - 4, 3, 3, GOLD);
+}
+
 const TOWNS: [[(i32, i32, bool); 3]; 3] = [
     [(248, 240, false), (230, 260, true), (192, 300, false)],
     [(1141, 258, true), (1166, 273, false), (1146, 300, false)],
@@ -191,26 +240,31 @@ fn island_art() -> &'static [IslandArt; 4] {
                     let wx = origin[0] + xx as i32;
                     let wy = origin[1] + yy as i32;
                     let g = grain(wx / 3, wy / 2);
+                    let g2 = grain(wx / 9 + 31, wy / 7 + 17);
                     let color = if mask[p] {
                         if d < 2 {
                             Pixel::rgb(238, 222, 163)
-                        } else if d < 7 + (g % 3) as i32 {
+                        } else if d < 6 + (g % 4) as i32 {
                             Pixel::rgb(211 + (g % 13) as u8, 191 + (g % 12) as u8, 124)
-                        } else if (wx / 17 + wy / 23 + (g % 3) as i32).rem_euclid(5) == 0 {
-                            Pixel::rgb(115, 151, 64)
+                        } else if (wx / 13 + wy / 19 + (g2 % 4) as i32).rem_euclid(7) == 0 {
+                            Pixel::rgb(120, 157, 68)
+                        } else if g2 % 11 < 2 {
+                            Pixel::rgb(63, 108, 52)
                         } else if g % 7 < 2 {
                             Pixel::rgb(77, 124, 56)
                         } else {
                             Pixel::rgb(93, 139, 59)
                         }
+                    } else if d == 0 {
+                        FOAM
+                    } else if d <= 2 + (g % 3) as i32 {
+                        Pixel::rgb(35, 147, 143)
+                    } else if d <= 6 + (g % 4) as i32 {
+                        Pixel::rgb(22, 112, 126)
+                    } else if d <= 10 + (g % 5) as i32 {
+                        Pixel::rgb(16, 85, 109)
                     } else {
-                        match d {
-                            0 => FOAM,
-                            1..=3 => Pixel::rgb(35, 147, 143),
-                            4..=7 => Pixel::rgb(22, 112, 126),
-                            8..=11 => Pixel::rgb(16, 85, 109),
-                            _ => Pixel::rgba(0, 0, 0, 0),
-                        }
+                        Pixel::rgba(0, 0, 0, 0)
                     };
                     fb.draw(xx as i32, yy as i32, color);
                 }
@@ -244,6 +298,12 @@ fn island_art() -> &'static [IslandArt; 4] {
                     }
                     fb.draw_line(tx, ty - 13, tx - 5, ty, Pixel::rgb(183, 164, 113));
                     fb.draw_line(tx + 1, ty - 11, tx + 5, ty - 1, Pixel::rgb(74, 86, 68));
+                } else if k % 5 == 1 {
+                    match i {
+                        0 => sugar_canes(&mut fb, tx, ty),
+                        1 => timber_stack(&mut fb, tx, ty),
+                        _ => forge_mark(&mut fb, tx, ty),
+                    }
                 } else {
                     palm(&mut fb, tx, ty);
                 }
@@ -295,6 +355,15 @@ fn ocean(fb: &mut Framebuffer, cx: i32, cy: i32, sea_h: i32, ticks: u64) {
                     Pixel::rgb(44, 121, 137),
                 );
                 fb.draw(x + drift + 2, yy - 1, Pixel::rgb(29, 102, 121));
+            }
+            if g % 11 == 3 {
+                let cycle = (phase + (g >> 20) as i32).rem_euclid(22);
+                if cycle < 7 {
+                    let xx = x + 4 + cycle;
+                    let yy = y + 19;
+                    fb.draw_line(xx, yy, xx + 4, yy, FOAM);
+                    fb.draw(xx - 1, yy + 1, Pixel::rgb(44, 121, 137));
+                }
             }
         }
     }
@@ -353,6 +422,27 @@ fn ports(fb: &mut Framebuffer, cx: i32, cy: i32, sea_h: i32, ticks: u64) {
                 fb.fill_rect(x - 4, y + 26, 8, 31, WOOD);
                 for dy in (26..57).step_by(4) {
                     fb.draw_line(x - 3, y + dy, x + 2, y + dy, GOLD);
+                }
+            }
+        }
+        // Slow hearth smoke above the town keeps the port alive without
+        // touching any collision or navigation value.
+        if i < TOWNS.len() {
+            let (tx, ty, _) = TOWNS[i][0];
+            for puff in 0..3 {
+                let age = (ticks / 6 + puff * 5) % 15;
+                let px = tx - cx + age as i32 / 4;
+                let py = ty - cy - 12 - age as i32;
+                if (0..fb.width() as i32).contains(&px) && (0..sea_h).contains(&py) {
+                    fb.draw(
+                        px,
+                        py,
+                        if age < 8 {
+                            Pixel::rgb(190, 198, 190)
+                        } else {
+                            MUTED
+                        },
+                    );
                 }
             }
         }
@@ -623,6 +713,10 @@ fn notice_banner(fb: &mut Framebuffer, app: &App) {
     let Some(notice) = &app.notice else {
         return;
     };
+    // The voyage panel already carries this title; keep only the panel.
+    if notice.title == "PREMIER VOYAGE ACCOMPLI" {
+        return;
+    }
     let width = 490;
     let x = fb.width() as i32 - width - 12;
     let y = 8;
@@ -635,6 +729,29 @@ fn notice_banner(fb: &mut Framebuffer, app: &App) {
     let progress = (notice.remaining_ms.min(NOTICE_MS) * 90 / NOTICE_MS) as u32;
     fb.fill_rect(x + width - 102, y + 12, 90, 4, PANEL);
     fb.fill_rect(x + width - 102, y + 12, progress, 4, GOLD);
+}
+
+fn port_brise_art() -> Option<&'static Image> {
+    static ART: OnceLock<Option<Image>> = OnceLock::new();
+    ART.get_or_init(|| Image::decode_png(include_bytes!("../assets/art/port-brise.png")).ok())
+        .as_ref()
+}
+
+fn port_welcome(fb: &mut Framebuffer, app: &App) {
+    if app.docked_port() != Some(0) {
+        return;
+    }
+    let Some(image) = port_brise_art() else {
+        return;
+    };
+    let width = image.width() as i32;
+    let height = image.height() as i32;
+    let x = (fb.width() as i32 - width) / 2 + 12;
+    let y = 170;
+    fb.fill_rect(x - 3, y - 3, (width + 6) as u32, (height + 18) as u32, INK);
+    fb.draw_rect(x - 3, y - 3, (width + 6) as u32, (height + 18) as u32, GOLD);
+    fb.draw_image(x, y, image);
+    fb.draw_text(x + 3, y + height + 4, "PORT-BRISE - ACCUEIL A QUAI", PAPER);
 }
 
 fn hud(fb: &mut Framebuffer, app: &App) {
@@ -779,7 +896,7 @@ fn hud(fb: &mut Framebuffer, app: &App) {
         if app.chart_open {
             "M / WEST / ECHAP : RETOUR | RELACHER BARRE / VOILES"
         } else {
-            "FLECHES BARRE/VOILES | ECHAP PAUSE | M CARTE | H JOURNAL | R RESET"
+            "FLECHES BARRE/VOILES | ECHAP PAUSE | M CARTE | H JOURNAL | R RESET | S SON"
         },
         PAPER,
     );
@@ -1172,6 +1289,13 @@ fn market(fb: &mut Framebuffer, app: &App, port: usize) {
     fb.draw_text_scaled(20, 44, PORTS[port].name, 2, PAPER);
     let name_w = Framebuffer::text_size(PORTS[port].name, 2).0 as i32;
     fb.draw_text(20 + name_w + 12, 49, PORTS[port].title, GOLD);
+    let title_w = Framebuffer::text_size(PORTS[port].title, 1).0 as i32;
+    fb.draw_text(
+        20 + name_w + 12 + title_w + 14,
+        49,
+        PORTS[port].motto,
+        MUTED,
+    );
     coin(fb, 608, 22);
     fb.draw_text_scaled(626, 12, &format!("{} OR", e.cash()), 2, GOLD);
     fb.draw_text(626, 47, &format!("JOUR {}", e.day()), PAPER);
@@ -1214,12 +1338,13 @@ fn journal(fb: &mut Framebuffer, app: &App) {
         fb.fill_rect(20, y, 912, 52, MARKET_CARD);
         fb.draw_rect(20, y, 912, 52, MUTED);
         fb.fill_rect(20, y, 5, 52, GOODS_COLOR[row % GOODS_COLOR.len()]);
-        fb.draw_text_scaled(38, y + 6, lore.title(), 2, GOLD);
+        lore_emblem(fb, 34, y + 17, *lore);
+        fb.draw_text_scaled(62, y + 6, lore.title(), 2, GOLD);
         let source_w = Framebuffer::text_size(lore.source(), 1).0 as i32;
         fb.draw_text(920 - source_w, y + 10, lore.source(), MUTED);
-        fb.draw_text(38, y + 25, lore.definition(), PAPER);
+        fb.draw_text(62, y + 25, lore.definition(), PAPER);
         fb.draw_text(
-            38,
+            62,
             y + 38,
             &format!("DANS LE JEU : {}", lore.in_game()),
             MUTED,
@@ -1233,6 +1358,54 @@ fn journal(fb: &mut Framebuffer, app: &App) {
         "CHAQUE NOTION S'AJOUTE ICI QUAND VOUS LA RENCONTREZ EN JOUANT.",
         MUTED,
     );
+}
+
+fn lore_emblem(fb: &mut Framebuffer, x: i32, y: i32, lore: Lore) {
+    match lore {
+        Lore::Cabotage => {
+            fb.fill_rect(x + 1, y + 11, 15, 4, WOOD);
+            fb.draw_line(x + 8, y + 11, x + 8, y + 1, WOOD);
+            fb.fill_rect(x + 9, y + 2, 5, 7, PAPER);
+            fb.fill_rect(x + 2, y + 3, 4, 6, PAPER);
+        }
+        Lore::Fret => {
+            fb.fill_rect(x + 2, y + 2, 13, 14, WOOD);
+            fb.fill_rect(x + 3, y + 3, 11, 12, Pixel::rgb(144, 88, 47));
+            fb.draw_line(x + 2, y + 6, x + 14, y + 6, GOLD);
+            fb.draw_line(x + 2, y + 11, x + 14, y + 11, GOLD);
+        }
+        Lore::Exclusif => {
+            fb.fill_circle(x + 8, y + 9, 8, WOOD);
+            fb.fill_circle(x + 8, y + 8, 6, GOLD);
+            fb.fill_circle(x + 8, y + 7, 3, PAPER);
+        }
+        Lore::Amer => {
+            fb.fill_rect(x + 5, y + 5, 7, 11, PAPER);
+            fb.fill_rect(x + 4, y + 4, 9, 2, RED);
+            fb.fill_rect(x + 6, y + 1, 5, 3, GOLD);
+            fb.draw_line(x, y + 8, x + 4, y + 8, GOLD);
+            fb.draw_line(x + 12, y + 8, x + 16, y + 8, GOLD);
+        }
+        Lore::Flibustier => {
+            fb.draw_line(x + 4, y + 15, x + 4, y + 1, WOOD);
+            fb.fill_rect(x + 5, y + 2, 9, 5, RED);
+            fb.draw_line(x + 1, y + 12, x + 8, y + 5, PAPER);
+            fb.draw_line(x + 14, y + 12, x + 7, y + 5, PAPER);
+        }
+        Lore::LettreDeMarque => {
+            fb.fill_rect(x + 2, y + 2, 13, 13, PAPER);
+            fb.fill_rect(x + 4, y + 5, 9, 2, WOOD);
+            fb.fill_rect(x + 4, y + 9, 9, 2, WOOD);
+            fb.fill_circle(x + 12, y + 12, 3, RED);
+        }
+        Lore::ChassePartie => {
+            fb.draw_line(x + 8, y + 1, x + 8, y + 16, GOLD);
+            fb.draw_line(x + 1, y + 8, x + 16, y + 8, GOLD);
+            fb.draw_line(x + 3, y + 3, x + 13, y + 13, GOLD);
+            fb.draw_line(x + 13, y + 3, x + 3, y + 13, GOLD);
+            fb.fill_circle(x + 8, y + 8, 3, PAPER);
+        }
+    }
 }
 
 fn intro(fb: &mut Framebuffer, app: &App) {
@@ -1283,7 +1456,10 @@ fn intro(fb: &mut Framebuffer, app: &App) {
     fb.draw_text(
         x + 32,
         y + 214,
-        "H : JOURNAL DE BORD | M : CARTE | ECHAP : PAUSE | R : NOUVELLE PARTIE",
+        &format!(
+            "H : JOURNAL | M : CARTE | S : {} | ECHAP : PAUSE | R : NOUVELLE PARTIE",
+            app.sound_level().label()
+        ),
         MUTED,
     );
     fb.fill_rect(x + 32, y + 248, w as u32 - 64, 38, GOLD);
@@ -1312,25 +1488,31 @@ fn intro(fb: &mut Framebuffer, app: &App) {
 
 fn pause_panel(fb: &mut Framebuffer, app: &App) {
     let x = fb.width() as i32 / 2 - 230;
-    let y = 118;
-    fb.fill_rect(x + 4, y + 4, 460, 158, Pixel::rgb(5, 15, 21));
-    fb.fill_rect(x, y, 460, 158, INK);
-    fb.draw_rect(x, y, 460, 158, GOLD);
+    let y = 108;
+    fb.fill_rect(x + 4, y + 4, 460, 174, Pixel::rgb(5, 15, 21));
+    fb.fill_rect(x, y, 460, 174, INK);
+    fb.draw_rect(x, y, 460, 174, GOLD);
     fb.draw_text_scaled(x + 174, y + 14, "PAUSE", 3, GOLD);
     fb.draw_line(x + 20, y + 50, x + 439, y + 50, Pixel::rgb(57, 76, 73));
-    fb.draw_text(x + 24, y + 62, "FLECHES : BARRE / VOILES", PAPER);
+    fb.draw_text(x + 24, y + 64, "FLECHES : BARRE / VOILES", PAPER);
     fb.draw_text(
         x + 24,
-        y + 78,
+        y + 80,
         "ENTREE : MARCHE (AU PORT) | H : JOURNAL",
         PAPER,
     );
-    fb.draw_text(x + 24, y + 94, "M : CARTE | ECHAP : REPRENDRE", PAPER);
-    fb.draw_text(x + 24, y + 110, "R : NOUVELLE PARTIE", PAPER);
+    fb.draw_text(x + 24, y + 96, "M : CARTE | ECHAP : REPRENDRE", PAPER);
+    fb.draw_text(x + 24, y + 112, "R : NOUVELLE PARTIE", PAPER);
+    fb.draw_text(
+        x + 24,
+        y + 128,
+        &format!("S : {}", app.sound_level().label()),
+        PAPER,
+    );
     if let Some(port) = app.docked_port() {
-        fb.draw_text(x + 24, y + 130, PORTS[port].motto, GOLD);
+        fb.draw_text(x + 24, y + 150, PORTS[port].motto, GOLD);
     } else {
-        fb.draw_text(x + 24, y + 130, &voyage_hint(app), GOLD);
+        fb.draw_text(x + 24, y + 150, &voyage_hint(app), GOLD);
     }
 }
 
@@ -1365,6 +1547,16 @@ fn world_view(fb: &mut Framebuffer, app: &App) {
 fn ship_at(fb: &mut Framebuffer, app: &App, cx: i32, cy: i32) {
     let x = ((app.sim.position[0] + SCALE / 2) / SCALE) as i32 - cx;
     let y = ((app.sim.position[1] + SCALE / 2) / SCALE) as i32 - cy;
+    fb.draw_line(x - 12, y + 5, x + 10, y + 5, Pixel::rgb(8, 52, 68));
+    fb.draw_line(x - 8, y + 8, x + 7, y + 8, Pixel::rgb(8, 52, 68));
+    if app.sim.sails {
+        let [dx, dy] = HEADINGS[usize::from(app.sim.heading)];
+        for side in [-1_i64, 1_i64] {
+            let sx = x - (dx * 7 / SCALE) as i32 - (dy * 5 * side / SCALE) as i32;
+            let sy = y - (dy * 7 / SCALE) as i32 + (dx * 5 * side / SCALE) as i32;
+            fb.draw_line(sx, sy, sx - 3, sy + 1, FOAM);
+        }
+    }
     ship(fb, x, y, app.sim.heading, app.sim.sails);
 }
 
@@ -1395,6 +1587,7 @@ pub fn scene(fb: &mut Framebuffer, app: &App) {
     port_edge_markers(fb, app, cx, cy, sea_h as i32);
     voyage_panel(fb, app);
     notice_banner(fb, app);
+    port_welcome(fb, app);
     // Draw after every world overlay; camera margins keep it above the HUD.
     ship_at(fb, app, cx, cy);
     if app.paused {

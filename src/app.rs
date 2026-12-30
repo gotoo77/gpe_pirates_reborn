@@ -2,8 +2,9 @@
 use crate::{
     economy::{CAPACITY, Economy, GOODS, Quote, Side, TradeError},
     navigation::{Command, DISCOVERY_RADIUS, PORTS, SCALE, SEA_SITES, Simulation},
+    sound::{Ambience, Cue, SoundDirector, SoundLevel},
 };
-use gotoo_pixel_engine::{GamepadAxis, GamepadButton, GamepadId, Input, Key};
+use gotoo_pixel_engine::{Audio, GamepadAxis, GamepadButton, GamepadId, Input, Key};
 use std::collections::VecDeque;
 use std::time::Duration;
 
@@ -16,6 +17,7 @@ pub struct Controls {
     pub reset: bool,
     pub chart: bool,
     pub journal: bool,
+    pub sound: bool,
     pub market: bool,
     pub market_close: bool,
     pub market_side: bool,
@@ -223,6 +225,8 @@ pub struct App {
     known_lore: [bool; LORE_COUNT],
     pub sea_sites: [bool; SEA_SITES.len()],
     pub notice: Option<Notice>,
+    pub sound: SoundDirector,
+    pending_cues: Vec<Cue>,
     pub market_port: Option<usize>,
     pub market_good: usize,
     pub market_side: Side,
@@ -251,6 +255,8 @@ impl Default for App {
             known_lore: initial_lore(),
             sea_sites: [false; SEA_SITES.len()],
             notice: None,
+            sound: SoundDirector::default(),
+            pending_cues: Vec::new(),
             market_port: None,
             market_good: 0,
             market_side: Side::Buy,
@@ -376,6 +382,7 @@ impl App {
             self.market_feedback = match self.market_quote() {
                 Ok(quote) => match self.economy.execute(quote) {
                     Ok(()) => {
+                        self.pending_cues.push(Cue::Trade);
                         match side {
                             Side::Buy => {
                                 self.cargo_cost[good] =
@@ -393,6 +400,7 @@ impl App {
                             if matches!(self.first_voyage, FirstVoyage::Complete { .. })
                                 && !matches!(before, FirstVoyage::Complete { .. })
                             {
+                                self.pending_cues.push(Cue::Voyage);
                                 if let FirstVoyage::Complete {
                                     destination, sold, ..
                                 } = self.first_voyage
@@ -457,12 +465,30 @@ impl App {
         let was_known = self.known_lore[lore.index()];
         self.known_lore[lore.index()] = true;
         if !was_known {
+            self.pending_cues.push(Cue::Discovery);
             self.notice = Some(Notice {
                 title: "DECOUVERTE EN MER",
                 text: site.name.to_owned(),
                 remaining_ms: NOTICE_MS,
             });
         }
+    }
+
+    /// Reconciles sound with the current world state and queued events.
+    pub fn sync_audio(&mut self, audio: &mut dyn Audio) {
+        let cues = std::mem::take(&mut self.pending_cues);
+        let target = if self.paused {
+            None
+        } else if self.intro || self.market_port.is_some() || self.docked_port().is_some() {
+            Some(Ambience::Port)
+        } else {
+            Some(Ambience::Sea)
+        };
+        self.sound.sync(audio, target, &cues);
+    }
+
+    pub fn sound_level(&self) -> SoundLevel {
+        self.sound.level()
     }
 
     fn reset(&mut self) {
@@ -475,6 +501,7 @@ impl App {
         self.known_lore = initial_lore();
         self.sea_sites = [false; SEA_SITES.len()];
         self.notice = None;
+        self.pending_cues.clear();
         self.market_port = None;
         self.market_good = 0;
         self.market_side = Side::Buy;
@@ -517,6 +544,7 @@ impl App {
             reset: pressed(Key::R, GamepadButton::Select),
             chart: pressed(Key::M, GamepadButton::West),
             journal: pressed(Key::H, GamepadButton::North),
+            sound: pressed(Key::S, GamepadButton::RightStickPress),
             market: pressed(Key::Enter, GamepadButton::South),
             market_close: self.gamepad.is_some_and(|id| {
                 input
@@ -554,6 +582,9 @@ impl App {
         if controls.reset {
             self.reset();
             return;
+        }
+        if controls.sound {
+            self.sound.cycle_level();
         }
         if self.intro {
             if controls.market
@@ -661,6 +692,7 @@ impl App {
             for (port, (&before, &after)) in before_ports.iter().zip(&after_ports).enumerate() {
                 if !before && after {
                     self.economy.observe(port);
+                    self.pending_cues.push(Cue::Arrival);
                     match port {
                         1 => self.unlock_lore(Lore::Amer, "NOUVELLE NOTION"),
                         2 => self.unlock_lore(Lore::Flibustier, "NOUVELLE NOTION"),

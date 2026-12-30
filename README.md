@@ -6,6 +6,22 @@ Carte, graphismes, textes et données seront originaux. Aucun code ou asset prop
 
 ## Statut
 
+**P4 - Immersion et direction artistique, candidat expérimental autonome**, sur `exp/pirates-dev-autonome-02`, dérivé de P3 `1b80b2cd4bd77220bae8b35f1fdc60fcef337936`. Cette passe ajoute deux ambiances originales en boucle (mer et port) avec effets brefs, une commande de son `S`, une mer et des côtes plus vivantes, des villages thématisés, une carte d'accueil illustrée à quai à Port-Brise, la devise des ports au marché et le panneau de pause enrichi. Les règles économiques, de navigation et de collision sont inchangées. Détails, preuves et limites : [P4 - Immersion](docs/p4-immersion.md) et [provenance des assets](ASSETS.md).
+
+### Lancer le candidat
+
+```bash
+cd /home/gduval/dev/pirates-dev-autonome-02 && cargo run --locked --release --bin pirates-reborn
+```
+
+Commandes utiles : `Entrée` prend la barre / ouvre ou confirme le marché, `Haut/Bas` hisse ou baisse les voiles, `Gauche/Droite` gère la barre (ou la quantité au marché, `Maj` = pas de 5), `Tab` alterne achat/vente, `H` ouvre le journal de bord, `M` la carte, `S` cycle le son (`DISCRET` par défaut → `COUPE` → `NORMAL`), `Échap` met en pause, `R` recommence.
+
+### Captures P4
+
+![P4 - briefing](docs/screenshots/p4-intro.png)
+
+[Port-Brise à quai](docs/screenshots/p4-port-brise.png) · [Navigation](docs/screenshots/p4-sailing.png) · [Marché Port-Brise](docs/screenshots/p4-market-brise.png) · [Vente à Port-Phare](docs/screenshots/p4-market-phare-sell.png) · [Premier Voyage accompli](docs/screenshots/p4-voyage-complete.png) · [Journal de bord](docs/screenshots/p4-journal.png) · [Carte](docs/screenshots/p4-chart.png) · [Pause](docs/screenshots/p4-pause.png) · [Rendu navigateur](docs/screenshots/p4-browser-port.png)
+
 **P3 - Premier Voyage jouable, candidat expérimental autonome**, sur `exp/pirates-dev-autonome-01`, dérivé du candidat distant `exp/p2-first-voyage-autonomous-20261230` (`8188743b53181c6aacc3a28de4cef693f4548521`), lui-même issu de P2-X3 `4c73b195ad4b19abe79f8096e8015a184592d16e`. Cette version transforme la boucle commerce/navigation en première expérience guidée de 5 à 10 minutes : briefing du capitaine au lancement, objectif facultatif « Premier Voyage » lisible dans le HUD, marchés identifiés par port, repères de ports hors écran, journal de bord à notions découvertes en jouant et deux découvertes maritimes. Les règles de navigation et d'économie existantes ne sont pas modifiées.
 
 ### Lancer le candidat
@@ -50,6 +66,8 @@ Le [rapport P1.1](docs/p11-validation.md) présente les captures, les performanc
 - [Spécification P1](docs/p1-navigation-spec.md) : petite traversée jouable, vent, contrôles, collisions et critères mesurables.
 - [Roadmap](docs/roadmap.md) : P0 à P5 ; P2 et suivantes restent des hypothèses.
 - [P3 - Premier Voyage](docs/p3-premier-voyage.md) : livraison du candidat autonome, captures, tests et limites.
+- [P4 - Immersion](docs/p4-immersion.md) : son, art, captures avant/après, mesures et limites.
+- [Assets et provenance](ASSETS.md) : origine des ambiances, de l'illustration et des effets sonores.
 
 ## Jouer en natif
 
@@ -69,6 +87,7 @@ Le binaire est aussi lançable directement : `./target/release/pirates-reborn`. 
 | Pause / reprise | Échap | Start |
 | Carte générale / retour | M ; Échap ferme aussi | West (bouton de face gauche) ; Start ferme aussi |
 | Journal de bord / aide | H ; Échap ferme aussi | North (bouton de face haut) |
+| Son : discret / coupé / normal | S | Clic stick droit |
 | Recommencer | R | Select |
 | Quantité au marché | Gauche / droite ; Maj + gauche/droite = pas de 5 | D-pad gauche/droite ; gâchettes = pas de 5 |
 
