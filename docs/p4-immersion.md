@@ -81,6 +81,7 @@ Le surcoût CPU du rendu dessiné reste très faible (environ 1 % à 960×540, 2
 - `scripts/package_web.py` : PASS.
 - `scripts/verify_browser.cjs` avec Playwright/Chromium headless + WebGPU SwiftShader : EXIT=0, 978 frames, 0 erreur console, états natifs/WASM navigation et économie identiques, captures dans `target/browser-check/`.
 - Playtest interactif externe (intro, marché, achat, voile, journal, carte, pause) : EXIT=0, 217 frames, 0 erreur console.
+- Sonde WebAudio dédiée (`scripts/verify_audio_web.cjs`, Playwright) : avant interaction, 1 source audio démarrée, contexte `suspended`, 0 reprise ; après clic canvas, contexte `running`, 1 reprise, toujours **1 seule** source démarrée (aucun doublon) ; après `Entrée`, toujours 1 source, 0 erreur console. Le démarrage de la boucle utilise donc bien l'activation GPE à la première interaction sans relancer de boucle.
 - Les captures navigateur `p4-browser-*` proviennent de ce cycle réel avec le candidat final.
 
 ## Limites
