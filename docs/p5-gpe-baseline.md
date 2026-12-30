@@ -142,6 +142,16 @@ cd /home/gduval/dev/pirates-gpe-baseline-01 && bash scripts/check.sh
 
 `tests/audio_direction.rs` vérifie les 7 sons enregistrés une seule fois, la boucle unique port/mer, l'absence de doublon, pause/reprise/reset, les 3 bus appliqués depuis `AudioSettings`, les 4 effets et l'absence de blocage si `register_wav` échoue.
 
+### Démarrage natif
+
+```bash
+cd /home/gduval/dev/pirates-gpe-baseline-01 && cargo run --locked --release --bin pirates-reborn
+```
+
+Le binaire release a été lancé sous WSLg (`DISPLAY=:0`) ; la fenêtre réelle est constatée par :
+`0x600002 "Pirates Reborn - Premier voyage | 19.1 ms | 79 FPS": ("pirates-reborn" "pirates-reborn")  1440x810+38+59`
+Le processus `./target/release/pirates-reborn` reste actif et le journal de lancement est vide (aucune erreur audio/runtime). La capture X11 native WSLg étant noire, les preuves visuelles sont les captures CPU et navigateur.
+
 ### Navigateur WebGPU
 
 ```bash
