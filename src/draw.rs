@@ -1,6 +1,6 @@
 //! Original, code-drawn maritime pixel art. No presentation value enters physics.
 use crate::{
-    app::App,
+    app::{App, FirstVoyage},
     economy::{CAPACITY, GOODS, Side},
     navigation::{
         HEADING_NAMES, HEADINGS, HUD_HEIGHT, ISLANDS, PORTS, SCALE, WORLD, camera_for,
@@ -454,6 +454,44 @@ fn compass(fb: &mut Framebuffer, x: i32, y: i32, heading: u8) {
     fb.fill_circle(x, y, 2, GOLD);
 }
 
+fn voyage_hint(app: &App) -> String {
+    match app.first_voyage() {
+        FirstVoyage::Prepare => "ACHETER UNE CARGAISON AU MARCHE".into(),
+        FirstVoyage::Carrying { origin, good, .. } => {
+            format!("VENDRE {} HORS DE {}", GOODS[good], PORTS[origin].name)
+        }
+        FirstVoyage::Complete {
+            destination,
+            sold,
+            good,
+            ..
+        } => {
+            format!(
+                "{} {} VENDU(S) A {}",
+                sold, GOODS[good], PORTS[destination].name
+            )
+        }
+    }
+}
+
+fn voyage_panel(fb: &mut Framebuffer, app: &App) {
+    let complete = matches!(app.first_voyage(), FirstVoyage::Complete { .. });
+    fb.fill_rect(12, 8, 420, 41, INK);
+    fb.draw_rect(12, 8, 420, 41, GOLD);
+    fb.draw_text_scaled(
+        22,
+        14,
+        if complete {
+            "PREMIER VOYAGE ACCOMPLI"
+        } else {
+            "PREMIER VOYAGE"
+        },
+        2,
+        GOLD,
+    );
+    fb.draw_text(22, 34, &voyage_hint(app), PAPER);
+}
+
 fn hud(fb: &mut Framebuffer, app: &App) {
     let w = fb.width() as i32;
     let y = fb.height() as i32 - HUD_HEIGHT as i32;
@@ -654,6 +692,7 @@ fn chart(fb: &mut Framebuffer, app: &App) {
     let p = project(app.sim.position.map(|v| v / SCALE));
     fb.draw_circle(p[0], p[1], 17, PAPER);
     ship(fb, p[0], p[1], app.sim.heading, app.sim.sails);
+    fb.draw_text(14, oy + map_h + 5, &voyage_hint(app), GOLD);
 }
 
 // Market artwork and layout are presentation-only. Icons share the existing
@@ -977,6 +1016,7 @@ fn market(fb: &mut Framebuffer, app: &App, port: usize) {
     fb.draw_text_scaled(20, 506, "HAUT/BAS : CHOISIR", 2, PAPER);
     fb.draw_text_scaled(392, 506, "ECHAP / EAST / START : QUITTER", 2, PAPER);
     fb.draw_text(20, 528, "R / SELECT : RECOMMENCER", MUTED);
+    fb.draw_text(392, 528, &voyage_hint(app), GOLD);
 }
 
 pub fn scene(fb: &mut Framebuffer, app: &App) {
@@ -1013,6 +1053,7 @@ pub fn scene(fb: &mut Framebuffer, app: &App) {
             label(fb, x, y, island.name, MUTED);
         }
     }
+    voyage_panel(fb, app);
     if app.paused {
         let x = fb.width() as i32 / 2 - 42;
         fb.fill_rect(x - 12, 18, 108, 29, INK);
