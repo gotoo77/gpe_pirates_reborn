@@ -5,9 +5,9 @@ Worktree : `/home/gduval/dev/pirates-dev-autonome-02`
 Base : P3 `1b80b2cd4bd77220bae8b35f1fdc60fcef337936` (`exp/pirates-dev-autonome-01`).
 Pin GPE conservé : `9ea92c068795f4e924b4cb9dd50cbb9ff13d3ef5`.
 
-## Note préalable sur le pack de mission
+## Note sur le pack de mission
 
-Le pack `/mnt/i/PIRATES-DEV-AUTONOME-02.zip` annoncé par le GO n'était pas présent dans l'environnement (recherche vérifiée : seule l'enveloppe Markdown existe). Les trois assets demandés (`sea_ambience.wav`, `port_ambience.wav`, `port-brise.png`) ont donc été créés originaux dans cette session via `scripts/generate_assets.py`, avec les noms et formats attendus. Provenance, formats et SHA-256 exacts dans [`ASSETS.md`](../ASSETS.md). Le jeu les embarque par `include_bytes!` : si le propriétaire fournit le pack réel, il suffit de remplacer les trois fichiers.
+Le pack `/mnt/i/PIRATES-DEV-AUTONOME-02.zip` a été fourni après la première phase de la session. Les trois assets temporaires (`sea_ambience.wav`, `port_ambience.wav`, `port-brise.png`) ont été remplacés octet pour octet par les fichiers originaux du pack. Provenance, formats et SHA-256 exacts dans [`ASSETS.md`](../ASSETS.md). L'illustration originale 1672 × 941 est embarquée intacte et réduite à la vignette 192 × 108 par `Framebuffer::draw_image_fit` (`ImageFit::Contain`, `ImageFilter::Linear`).
 
 ## 1. Son jouable
 
@@ -76,17 +76,19 @@ Captures navigateur réelles : `p4-browser-intro.png`, `p4-browser-port.png`, `p
 
 Le surcoût CPU du rendu dessiné reste très faible (environ 1 % à 960×540, 2,7 % à 1280×720). Ces mesures sont des coûts CPU du framebuffer, pas une mesure GPU ni une promesse de FPS.
 
+Après remplacement par l'illustration originale 1672 × 941 (décodée et réduite une seule fois au premier dessin, puis vignette mise en cache) : premier dessin 960×540 **42,733 ms** (coût ponctuel du décodage PNG de 2,88 Mo et du redimensionnement), dessin 1000 frames 960×540 **0,617 ms**, 1000 frames 1280×720 **1,166 ms**. Le rendu en régime établi n'est donc pas dégradé.
+
 ## Validation navigateur
 
 - `scripts/package_web.py` : PASS.
-- `scripts/verify_browser.cjs` avec Playwright/Chromium headless + WebGPU SwiftShader : EXIT=0, 978 frames, 0 erreur console, états natifs/WASM navigation et économie identiques, captures dans `target/browser-check/`.
-- Playtest interactif externe (intro, marché, achat, voile, journal, carte, pause) : EXIT=0, 217 frames, 0 erreur console.
+- `scripts/verify_browser.cjs` avec Playwright/Chromium headless + WebGPU SwiftShader : EXIT=0, 909 frames, 0 erreur console, états natifs/WASM navigation et économie identiques, captures dans `target/browser-check/`.
+- Playtest interactif externe (intro, marché, achat, voile, journal, carte, pause) : EXIT=0, 220 frames, 0 erreur console.
 - Sonde WebAudio dédiée (`scripts/verify_audio_web.cjs`, Playwright) : avant interaction, 1 source audio démarrée, contexte `suspended`, 0 reprise ; après clic canvas, contexte `running`, 1 reprise, toujours **1 seule** source démarrée (aucun doublon) ; après `Entrée`, toujours 1 source, 0 erreur console. Le démarrage de la boucle utilise donc bien l'activation GPE à la première interaction sans relancer de boucle.
 - Les captures navigateur `p4-browser-*` proviennent de ce cycle réel avec le candidat final.
 
 ## Limites
 
-- Le pack d'assets annoncé étant absent, les ambiances et l'illustration sont des créations originales de cette session, pas les fichiers de ChatGPT ; à remplacer si le pack est retrouvé.
+- Les ambiances et l'illustration sont les fichiers originaux du pack ChatGPT fourni ; l'acceptation artistique et l'écoute subjective restent à faire par Gotoo.
 - Aucune écoute humaine n'a eu lieu : les preuves audio sont des appels observés sur backend, pas une validation subjective du mix ou du caractère immersif.
 - Pas de tests matériels manette ni de playtest humain ; pas de nouvelle sauvegarde, pas de souris dans cette passe.
 - L'acceptation artistique finale reste à Gotoo ; ce document ne la déclare pas acquise.

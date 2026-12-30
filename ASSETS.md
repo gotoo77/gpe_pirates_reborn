@@ -1,34 +1,40 @@
 # Assets - Pirates Reborn
 
-## Provenance de cette livraison (GO PIRATES-DEV-AUTONOME-02)
+## Provenance de cette livraison
 
-Le pack annoncé `/mnt/i/PIRATES-DEV-AUTONOME-02.zip` **n'était pas présent** dans l'environnement d'exécution (vérifié le 2026-12-30 à 22:56 puis à 23:04 : seul `/mnt/i/PIRATES-DEV-AUTONOME-02.md` existe, aucune occurrence de `sea_ambience.wav`, `port_ambience.wav` ou `port-brise.png` sur `/mnt/i`, `/home/gduval` ou `/tmp`). Aucun asset protégé n'a été repris. Les trois assets nommés par le mandat ont donc été **créés originaux** dans cette session par `scripts/generate_assets.py` (Python standard + Pillow déjà présents ; aucun téléchargement, aucune génération d'image par IA, aucune dépendance ajoutée au jeu). Ils sont fournis sous leur nom attendu et avec le format attendu afin que le jeu et les tests soient complets ; cette provenance est explicite et ne prétend pas remplacer les fichiers de ChatGPT absents.
+Les trois assets ci-dessous proviennent du pack original fourni par le propriétaire : `/mnt/i/PIRATES-DEV-AUTONOME-02.zip`. Le pack a été extrait dans un répertoire temporaire isolé puis copié **à l'identique** (octet pour octet) dans le dépôt sur la branche `exp/pirates-dev-autonome-02`. Aucun asset protégé n'a été repris.
 
-Le propriétaire peut remplacer ces trois fichiers par ceux du pack s'il les fournit : les noms, formats et chemins sont identiques et `src/sound.rs` / `src/draw.rs` les embarquent par `include_bytes!`.
+Le `ASSETS.md` original contenu dans le pack indique :
+> Créations originales pour ce projet, produites par ChatGPT le 30 décembre 2026.
+> - `sea_ambience.wav` et `port_ambience.wav` : Sound, ambiances originales sans musique demandée. Post-traitement : conversion mono PCM16 44100 Hz, raccord par fondu de 1 seconde, normalisation. Durée finale : 17 secondes. Décodage, niveau et raccord numérique contrôlés, écoute subjective non disponible ici.
+> - `port-brise.png` : ImageGen, illustration originale de comptoir fictif, sans texte ou éléments d'interface.
+> Ces éléments ne proviennent pas d'un jeu existant. Leur intégration et leur acceptation artistique restent à réaliser.
+
+Lors d'une première phase de la session, le pack n'étant pas encore disponible, des assets temporaires avaient été générés par `scripts/generate_assets.py`. Ils ont été **entièrement remplacés** par les fichiers originaux ci-dessous ; le script reste dans le dépôt comme référence de la phase temporaire mais n'est plus la source des assets embarqués.
 
 ### `assets/audio/sea_ambience.wav`
 
-- Origine : généré par `scripts/generate_assets.py` (bruit filtré déterministe, houle lente, écume, vent doux).
+- Origine : pack `/mnt/i/PIRATES-DEV-AUTONOME-02.zip`, audio original « Sound », sans musique.
 - Format : PCM mono signé 16 bits, 44 100 Hz, 17,0 s (749 700 échantillons), boucle par fondu croisé de 1 s.
 - Taille : 1 499 444 octets.
-- SHA-256 : `6b781395d1526df3743cacf35122026d7d9f591dc8f32c21aa89f545b26c1f7c`.
-- Usage : boucle d'ambiance en mer (`AudioBus::Music`, `SoundId("pirates.ambience.sea")`), volume initial discret.
+- SHA-256 : `7e8b0b270a54aa9ce87776b7e1a669c549607d4c236b8f7c703ed3986ed6c8ac`.
+- Usage : boucle d'ambiance en mer (`AudioBus::Music`, `SoundId("pirates.ambience.sea")`), volume initial discret, embarquée par `include_bytes!` dans `src/sound.rs`.
 
 ### `assets/audio/port_ambience.wav`
 
-- Origine : généré par `scripts/generate_assets.py` (ressac calme, grincements de bois de quai, mouettes lointaines, timbre de bouée).
+- Origine : pack `/mnt/i/PIRATES-DEV-AUTONOME-02.zip`, audio original « Sound », sans musique.
 - Format : PCM mono signé 16 bits, 44 100 Hz, 17,0 s (749 700 échantillons), boucle par fondu croisé de 1 s.
 - Taille : 1 499 444 octets.
-- SHA-256 : `ba4c964893ca2243ac4a59db028737db86d272668f5034d98e7b522014363e87`.
-- Usage : boucle d'ambiance à quai / port (`AudioBus::Music`, `SoundId("pirates.ambience.port")`).
+- SHA-256 : `0acc5dc057aef0a848e63a2cfff7e0c2ac403d023118bf91a278ea6086a2ee82`.
+- Usage : boucle d'ambiance à quai / port (`AudioBus::Music`, `SoundId("pirates.ambience.port")`), embarquée par `include_bytes!` dans `src/sound.rs`.
 
 ### `assets/art/port-brise.png`
 
-- Origine : dessin pixel-art original programmé par `scripts/generate_assets.py` (comptoir sucrier, toits bordeaux, quai, barriques, navire à deux mâts, palmiers, mer et ciel ; palette encre/mer/papier/bois/laiton, aucun texte ni UI).
-- Format : PNG RGBA 192 × 108.
-- Taille : 3 128 octets.
-- SHA-256 : `69925c86ec4c6bc307634199195b3198990a5a286a5006afb6c8f8c2d4a86dee`.
-- Usage : carte réelle « PORT-BRISE - ACCUEIL A QUAI » affichée à quai à Port-Brise dans la vue mer (non bloquante, disparaît dès que le navire repart).
+- Origine : pack `/mnt/i/PIRATES-DEV-AUTONOME-02.zip`, illustration originale « ImageGen » de comptoir fictif, sans texte ni interface.
+- Format : PNG RGB 1672 × 941.
+- Taille : 2 884 754 octets.
+- SHA-256 : `a1d2e8eb1eccc1c9992d3fb1c98bd87e1509c724d81453ec76cd4f7795743598`.
+- Usage : carte réelle « PORT-BRISE - ACCUEIL A QUAI » affichée à quai à Port-Brise dans la vue mer, non bloquante, retirée dès que le navire repart. Le fichier original 1672 × 941 est embarqué intact ; `src/draw.rs` le réduit à la volée une seule fois vers la vignette 192 × 108 via `Framebuffer::draw_image_fit` (`ImageFit::Contain`, `ImageFilter::Linear`, même proportion 16:9), puis la vignette est dessinée à chaque frame.
 
 ## Effets sonores
 
@@ -41,4 +47,4 @@ Aucun fichier supplémentaire : `src/sound.rs` synthétise quatre effets brefs �
 
 ## Ressources historiques
 
-Les assets déjà présents avant cette livraison (`assets/ui-spike/*`, captures `docs/screenshots/p1-*`, `p11-*`, `p2x2-*`, `p3-*`) sont conservés sans modification. Aucun asset propriétaire n'est repris.
+Les assets déjà présents avant la livraison P4 (`assets/ui-spike/*`, captures `docs/screenshots/p1-*`, `p11-*`, `p2x2-*`, `p3-*`) sont conservés sans modification. Aucun asset propriétaire n'est repris.

@@ -7,7 +7,7 @@ use crate::{
         camera_for, land_contains,
     },
 };
-use gotoo_pixel_engine::{Framebuffer, Image, Pixel};
+use gotoo_pixel_engine::{Framebuffer, Image, ImageFilter, ImageFit, Pixel, Rect};
 use std::sync::OnceLock;
 
 const SEA: Pixel = Pixel::rgb(12, 66, 89);
@@ -731,10 +731,32 @@ fn notice_banner(fb: &mut Framebuffer, app: &App) {
     fb.fill_rect(x + width - 102, y + 12, progress, 4, GOLD);
 }
 
+const PORT_ART_WIDTH: u32 = 192;
+const PORT_ART_HEIGHT: u32 = 108;
+
 fn port_brise_art() -> Option<&'static Image> {
     static ART: OnceLock<Option<Image>> = OnceLock::new();
-    ART.get_or_init(|| Image::decode_png(include_bytes!("../assets/art/port-brise.png")).ok())
-        .as_ref()
+    ART.get_or_init(|| {
+        let source = Image::decode_png(include_bytes!("../assets/art/port-brise.png")).ok()?;
+        if source.width() == PORT_ART_WIDTH && source.height() == PORT_ART_HEIGHT {
+            return Some(source);
+        }
+        let mut scaled = Framebuffer::new(PORT_ART_WIDTH, PORT_ART_HEIGHT);
+        scaled.clear(Pixel::TRANSPARENT);
+        scaled.draw_image_fit(
+            &source,
+            Rect {
+                x: 0,
+                y: 0,
+                width: PORT_ART_WIDTH,
+                height: PORT_ART_HEIGHT,
+            },
+            ImageFit::Contain,
+            ImageFilter::Linear,
+        );
+        Image::from_rgba8(PORT_ART_WIDTH, PORT_ART_HEIGHT, scaled.as_rgba8().to_vec()).ok()
+    })
+    .as_ref()
 }
 
 fn port_welcome(fb: &mut Framebuffer, app: &App) {
