@@ -44,12 +44,74 @@ pub fn steering(left: bool, right: bool, pad_left: bool, pad_right: bool, axis: 
     }
 }
 
+/// Optional first-voyage objective; it observes successful trades and never
+/// changes prices, cargo, navigation or the player's freedom.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FirstVoyage {
+    #[default]
+    Prepare,
+    Carrying {
+        origin: usize,
+        good: usize,
+        remaining: u8,
+    },
+    Complete {
+        origin: usize,
+        destination: usize,
+        good: usize,
+        sold: u8,
+    },
+}
+
+impl FirstVoyage {
+    fn record(&mut self, port: usize, good: usize, side: Side, quantity: u8) {
+        match (*self, side) {
+            (Self::Prepare, Side::Buy) => {
+                *self = Self::Carrying {
+                    origin: port,
+                    good,
+                    remaining: quantity,
+                };
+            }
+            (
+                Self::Carrying {
+                    origin,
+                    good: tracked,
+                    remaining,
+                },
+                Side::Sell,
+            ) if good == tracked => {
+                // Count sales against the first purchased lot before later purchases.
+                let sold = quantity.min(remaining);
+                if port != origin {
+                    *self = Self::Complete {
+                        origin,
+                        destination: port,
+                        good,
+                        sold,
+                    };
+                } else if sold == remaining {
+                    *self = Self::Prepare;
+                } else {
+                    *self = Self::Carrying {
+                        origin,
+                        good,
+                        remaining: remaining - sold,
+                    };
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct App {
     pub sim: Simulation,
     pub paused: bool,
     pub chart_open: bool,
     pub economy: Economy,
+    first_voyage: FirstVoyage,
     pub market_port: Option<usize>,
     pub market_good: usize,
     pub market_side: Side,
@@ -65,6 +127,10 @@ pub struct App {
 }
 
 impl App {
+    pub fn first_voyage(&self) -> FirstVoyage {
+        self.first_voyage
+    }
+
     pub fn awaiting_neutral(&self) -> bool {
         self.navigation_latched
     }
@@ -121,17 +187,28 @@ impl App {
         if controls.market {
             self.market_feedback = match self.market_quote() {
                 Ok(quote) => match self.economy.execute(quote) {
-                    Ok(()) => format!(
-                        "{} {} {} : {} OR",
-                        if self.market_side == Side::Buy {
-                            "ACHAT"
-                        } else {
-                            "VENTE"
-                        },
-                        self.market_quantity,
-                        GOODS[self.market_good],
-                        quote.total()
-                    ),
+                    Ok(()) => {
+                        // market_quote checked that the ship is docked at this port.
+                        if let Some(port) = self.market_port {
+                            self.first_voyage.record(
+                                port,
+                                self.market_good,
+                                self.market_side,
+                                self.market_quantity,
+                            );
+                        }
+                        format!(
+                            "{} {} {} : {} OR",
+                            if self.market_side == Side::Buy {
+                                "ACHAT"
+                            } else {
+                                "VENTE"
+                            },
+                            self.market_quantity,
+                            GOODS[self.market_good],
+                            quote.total()
+                        )
+                    }
                     Err(error) => error.message().to_owned(),
                 },
                 Err(error) => error.message().to_owned(),
@@ -198,6 +275,7 @@ impl App {
         if controls.reset {
             self.sim = Simulation::default();
             self.economy = Economy::default();
+            self.first_voyage = FirstVoyage::default();
             self.market_port = None;
             self.market_good = 0;
             self.market_side = Side::Buy;
@@ -295,5 +373,136 @@ impl App {
         self.accumulator = Duration::ZERO;
         self.pending_raise = false;
         self.pending_lower = false;
+    }
+}
+
+#[cfg(test)]
+mod first_voyage_tests {
+    use super::*;
+    use crate::navigation::{PORTS, SCALE};
+
+    #[test]
+    fn only_a_sale_of_the_tracked_cargo_in_another_port_completes_the_voyage() {
+        let mut voyage = FirstVoyage::default();
+        voyage.record(0, 0, Side::Buy, 3);
+        voyage.record(1, 1, Side::Sell, 1);
+        voyage.record(0, 0, Side::Sell, 1);
+        assert_eq!(
+            voyage,
+            FirstVoyage::Carrying {
+                origin: 0,
+                good: 0,
+                remaining: 2,
+            }
+        );
+        voyage.record(1, 0, Side::Buy, 4);
+        voyage.record(1, 0, Side::Sell, 4);
+        assert_eq!(
+            voyage,
+            FirstVoyage::Complete {
+                origin: 0,
+                destination: 1,
+                good: 0,
+                sold: 2,
+            }
+        );
+        let complete = voyage;
+        voyage.record(2, 1, Side::Buy, 2);
+        assert_eq!(voyage, complete);
+    }
+
+    #[test]
+    fn selling_all_tracked_cargo_at_origin_allows_a_fresh_voyage() {
+        let mut voyage = FirstVoyage::default();
+        voyage.record(0, 0, Side::Buy, 1);
+        voyage.record(0, 0, Side::Sell, 1);
+        assert_eq!(voyage, FirstVoyage::Prepare);
+        voyage.record(2, 2, Side::Buy, 1);
+        assert!(matches!(
+            voyage,
+            FirstVoyage::Carrying { origin: 2, .. }
+        ));
+    }
+
+    #[test]
+    fn real_market_transactions_drive_the_objective_and_reset_clears_it() {
+        let mut app = App::default();
+        let confirm = Controls {
+            market: true,
+            ..Controls::default()
+        };
+        app.advance(Duration::ZERO, confirm);
+        app.advance(Duration::ZERO, confirm);
+        assert_eq!(app.economy.cargo(), [1, 0, 0]);
+        assert!(matches!(
+            app.first_voyage(),
+            FirstVoyage::Carrying { origin: 0, .. }
+        ));
+        app.advance(
+            Duration::ZERO,
+            Controls {
+                market_close: true,
+                ..Controls::default()
+            },
+        );
+        // Arrange the destination berth; navigation has its own integration tests.
+        app.sim.position = PORTS[1].position.map(|v| v * SCALE);
+        app.sim.ports_inside = [false, true, false];
+        app.advance(Duration::ZERO, confirm);
+        app.advance(
+            Duration::ZERO,
+            Controls {
+                market_side: true,
+                ..Controls::default()
+            },
+        );
+        app.advance(Duration::ZERO, confirm);
+        assert_eq!(app.economy.cargo(), [0, 0, 0]);
+        assert_eq!(
+            app.first_voyage(),
+            FirstVoyage::Complete {
+                origin: 0,
+                destination: 1,
+                good: 0,
+                sold: 1,
+            }
+        );
+        app.advance(
+            Duration::ZERO,
+            Controls {
+                reset: true,
+                ..Controls::default()
+            },
+        );
+        assert_eq!(app.first_voyage(), FirstVoyage::Prepare);
+    }
+
+    #[test]
+    fn rejected_trade_cannot_start_a_voyage() {
+        let mut app = App::default();
+        app.advance(
+            Duration::ZERO,
+            Controls {
+                market: true,
+                ..Controls::default()
+            },
+        );
+        app.advance(
+            Duration::ZERO,
+            Controls {
+                market_side: true,
+                ..Controls::default()
+            },
+        );
+        let before = app.economy.clone();
+        app.advance(
+            Duration::ZERO,
+            Controls {
+                market: true,
+                ..Controls::default()
+            },
+        );
+        assert_eq!(app.economy, before);
+        assert_eq!(app.first_voyage(), FirstVoyage::Prepare);
     }
 }
