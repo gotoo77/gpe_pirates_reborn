@@ -4,6 +4,7 @@ pub mod controls;
 pub mod display;
 pub mod draw;
 pub mod economy;
+pub mod interface;
 pub mod menu;
 pub mod navigation;
 pub mod preferences;
@@ -16,7 +17,8 @@ use gotoo_pixel_engine::{EngineConfig, EngineError, Frame, Game, GameResult, run
 impl Game for app::App {
     fn update(&mut self, frame: &mut Frame<'_>) -> GameResult {
         self.sync_storage(frame.storage);
-        let controls = self.read_controls(frame.input);
+        let host_size = (frame.framebuffer.width(), frame.framebuffer.height());
+        let controls = self.read_controls_for_size(frame.input, host_size);
         self.step(frame.delta_time, controls);
         self.sync_audio(frame.audio);
         self.render(frame.framebuffer);

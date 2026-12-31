@@ -4,6 +4,7 @@ use crate::{
     app::Controls,
     controls::{ACTION_SPECS, GAMEPAD_SLOT, GameControls, KEYBOARD_SLOT, action_label},
     display::RenderResolution,
+    interface::{LOGICAL_HEIGHT, LOGICAL_WIDTH, TouchMode},
     sound::DEFAULT_AUDIO,
     typography::{self, Face, typefaces},
 };
@@ -14,8 +15,8 @@ use gotoo_pixel_engine::{
     ui::{
         UiComponentStyle, UiStyleOverride, UiStyleSheet, UiTheme,
         experimental::{
-            UiBuilder, UiInput, UiNavInput, UiOutlineText, WidgetRef, run_headless_styled,
-            run_with_input_styled_outline,
+            UiBuilder, UiInput, UiNavInput, UiOutlineText, UiPointerInput, WidgetRef,
+            run_headless_with_input_styled, run_with_input_styled_outline,
         },
         menu::{AudioSettings, MenuStack},
     },
@@ -55,6 +56,7 @@ pub enum MenuOutcome {
     MainMenu,
     Quit,
     ControlsChanged,
+    TouchModeChanged,
 }
 
 pub struct MenuSystem {
@@ -63,6 +65,8 @@ pub struct MenuSystem {
     active: bool,
     ui_font: OutlineFont,
     status: String,
+    hover_rect: Option<Rect>,
+    active_rects: Vec<Rect>,
 }
 
 impl MenuSystem {
@@ -73,6 +77,8 @@ impl MenuSystem {
             active: false,
             ui_font: Face::Lato.load().expect("embedded Lato font"),
             status: String::new(),
+            hover_rect: None,
+            active_rects: Vec::new(),
         }
     }
 
@@ -223,6 +229,7 @@ impl MenuSystem {
         audio: &mut AudioSettings,
         display: &mut RenderResolution,
         game_controls: &mut GameControls,
+        touch_mode: &mut TouchMode,
     ) -> MenuOutcome {
         if !self.active {
             return MenuOutcome::None;
@@ -276,14 +283,47 @@ impl MenuSystem {
         let stylesheet = Self::stylesheet();
         let audio_snapshot = *audio;
         let status = self.status.clone();
-        let (output, handles) = run_headless_styled(
+        let pointer = Self::local_pointer(page, controls);
+        let input = UiInput {
+            nav,
+            pointer,
+            touches: &[],
+        };
+        let (output, handles) = run_headless_with_input_styled(
             surface,
             self.stack.ui_state_mut(),
-            nav,
+            input,
             theme,
             stylesheet,
-            |ui| build_page(ui, page, &audio_snapshot, *display, game_controls, &status),
+            |ui| {
+                build_page(
+                    ui,
+                    page,
+                    &audio_snapshot,
+                    *display,
+                    game_controls,
+                    &status,
+                    *touch_mode,
+                )
+            },
         );
+        self.hover_rect = None;
+        self.active_rects.clear();
+        for handle in &handles.buttons {
+            if output.hovered_id() == Some(handle.id()) {
+                self.hover_rect = output.rect(*handle);
+            }
+        }
+        for handle in &handles.sliders {
+            if output.hovered_id() == Some(handle.id()) {
+                self.hover_rect = output.rect(*handle);
+            }
+        }
+        if controls.pointer_held
+            && let Some(rect) = self.hover_rect
+        {
+            self.active_rects.push(rect);
+        }
 
         if nav.cancel || output.cancel_requested() {
             if self.page() == MenuPage::Pause && self.stack.depth() == 1 {
@@ -374,6 +414,11 @@ impl MenuSystem {
                     *display = RenderResolution::Hd1440;
                 }
                 if output.activated(handles.buttons[3]) {
+                    *touch_mode = touch_mode.next();
+                    self.status = format!("COMMANDES À L'ÉCRAN : {}", touch_mode.short_label());
+                    return MenuOutcome::TouchModeChanged;
+                }
+                if output.activated(handles.buttons[4]) {
                     self.stack.back();
                     return MenuOutcome::Navigated;
                 }
@@ -414,6 +459,22 @@ impl MenuSystem {
         MenuOutcome::None
     }
 
+    fn local_pointer(page: MenuPage, controls: Controls) -> UiPointerInput {
+        let (_, origin) = Self::panel_geometry(page, LOGICAL_WIDTH, LOGICAL_HEIGHT, 1.0);
+        if controls.pointer_cancel {
+            return UiPointerInput {
+                position: None,
+                pressed: false,
+                released: true,
+            };
+        }
+        UiPointerInput {
+            position: controls.pointer.map(|(x, y)| (x - origin.0, y - origin.1)),
+            pressed: controls.pointer_down,
+            released: controls.pointer_up,
+        }
+    }
+
     fn panel_geometry(page: MenuPage, width: i32, height: i32, scale: f32) -> (Rect, (i32, i32)) {
         let surface = Self::surface_for(page);
         let surface_w = ((surface.width as f32) * scale).round() as u32;
@@ -447,6 +508,7 @@ impl MenuSystem {
         audio: &AudioSettings,
         display: RenderResolution,
         controls: &GameControls,
+        touch_mode: TouchMode,
     ) {
         let page = self.page();
         let scale = (fb.width() as f32 / 960.0).max(0.5);
@@ -607,12 +669,34 @@ impl MenuSystem {
                 text_px,
                 raster_scale: 2,
             },
-            |ui| build_page(ui, page, audio, display, controls, &status),
+            |ui| build_page(ui, page, audio, display, controls, &status, touch_mode),
         );
         if let Ok(image) =
             Image::from_rgba8(surface.width, surface.height, scratch.as_rgba8().to_vec())
         {
             fb.draw_image(origin.0, origin.1, &image);
+        }
+        let to_physical = |rect: Rect| Rect {
+            x: origin.0 + sc(rect.x, scale),
+            y: origin.1 + sc(rect.y, scale),
+            width: scu(rect.width, scale),
+            height: scu(rect.height, scale),
+        };
+        if let Some(rect) = self.hover_rect {
+            draw_border(
+                fb,
+                to_physical(rect),
+                PAPER,
+                (scale * 2.0).round().max(1.0) as u32,
+            );
+        }
+        for rect in &self.active_rects {
+            draw_border(
+                fb,
+                to_physical(*rect),
+                GOLD,
+                (scale * 2.0).round().max(1.0) as u32,
+            );
         }
     }
 }
@@ -635,6 +719,7 @@ fn build_page<'a>(
     display: RenderResolution,
     controls: &GameControls,
     status: &str,
+    touch_mode: TouchMode,
 ) -> PageHandles {
     let mut buttons = Vec::new();
     let mut sliders = Vec::new();
@@ -686,6 +771,12 @@ fn build_page<'a>(
                 );
                 buttons.push(ui.keyed(&format!("display.{index}"), |ui| ui.button(label)));
             }
+            buttons.push(ui.keyed("display.touch", |ui| {
+                ui.button(format!(
+                    "COMMANDES À L'ÉCRAN : {}",
+                    touch_mode.short_label()
+                ))
+            }));
             buttons.push(ui.keyed("display.back", |ui| ui.button("RETOUR")));
         }
         MenuPage::Controls => {

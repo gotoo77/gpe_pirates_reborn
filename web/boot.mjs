@@ -12,4 +12,10 @@ export async function boot(init, status) {
     }
   }
   status.textContent = 'Menu : Entrée / Fleches · Jeu : barre / voiles · M : carte · H : journal · Échap : pause · S : son';
+  if (typeof window !== 'undefined') {
+    const hint = status.textContent;
+    setTimeout(() => {
+      if (status.textContent === hint) status.textContent = '';
+    }, 6000);
+  }
 }

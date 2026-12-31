@@ -7,6 +7,17 @@ use crate::{
     },
     display::RenderResolution,
     economy::{CAPACITY, Economy, GOODS, Quote, Side, TradeError},
+    interface::{
+        CHART_BACK, CHART_BACK_ACTION, INTRO_START, INTRO_START_ACTION, JOURNAL_BACK,
+        JOURNAL_BACK_ACTION, MARKET_BACK_ACTION, MARKET_BUY_ACTION, MARKET_CONFIRM_ACTION,
+        MARKET_GOOD_ACTIONS, MARKET_MINUS_ACTION, MARKET_MINUS5_ACTION, MARKET_PLUS_ACTION,
+        MARKET_PLUS5_ACTION, MARKET_SELL_ACTION, PORT_CLOSE_ACTION, PORT_MARKET_ACTION,
+        PORT_TAVERN_ACTION, PointerSnapshot, TAVERN_BACK_ACTION, TAVERN_PRIMARY_ACTION,
+        TAVERN_SECONDARY_ACTION, TAVERN_SPEAKER_ACTIONS, TOUCH_DOWN, TOUCH_LEFT, TOUCH_RIGHT,
+        TOUCH_UP, TouchMode, UiTarget, WORLD_CHART, WORLD_JOURNAL, WORLD_MARKET, WORLD_PAUSE,
+        WORLD_TAVERN, build_touch_controls, framebuffer_to_logical, market_targets, tavern_targets,
+        touch_control_action_at, update_pointer, world_targets,
+    },
     menu::{MenuMode, MenuOutcome, MenuSystem, load_preferences, save_preferences},
     navigation::{Command, DISCOVERY_RADIUS, PORTS, SCALE, SEA_SITES, Simulation},
     sound::{Ambience, Cue, DEFAULT_AUDIO, SoundDirector, SoundLevel},
@@ -14,8 +25,9 @@ use crate::{
     traffic::Traffic,
 };
 use gotoo_pixel_engine::{
-    Audio, ControlBinding, Framebuffer, GamepadAxis, GamepadButton, GamepadId, Image, ImageFilter,
-    ImageFit, Input, Key, LocalStorage, Pixel, Rect, ui::menu::AudioSettings,
+    ActionId, Audio, ControlBinding, Framebuffer, GamepadAxis, GamepadButton, GamepadId, Image,
+    ImageFilter, ImageFit, Input, Key, LocalStorage, MouseButton, Pixel, Rect, TouchPhase,
+    ui::{TouchControls, menu::AudioSettings, resolved::ResolvedState},
 };
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -43,6 +55,21 @@ pub struct Controls {
     pub tavern_turn: i8,
     /// Raw held nautical inputs, before opposite keys or input priorities cancel.
     pub nautical_held: bool,
+    /// Pointer/touch position in logical 960 x 540 space, already converted
+    /// from GPE framebuffer coordinates.
+    pub pointer: Option<(i32, i32)>,
+    pub pointer_down: bool,
+    pub pointer_up: bool,
+    pub pointer_held: bool,
+    pub pointer_cancel: bool,
+    /// True when the pointer event came from a real touch contact.
+    pub pointer_touch: bool,
+    /// True when the window lost focus; pointer captures are suspended.
+    pub pointer_focus_lost: bool,
+    /// Edge-triggered virtual helm commands from touch controls or the mouse.
+    pub virtual_turn: i8,
+    pub virtual_raise: bool,
+    pub virtual_lower: bool,
     /// Newly pressed key or gamepad button while a menu capture is waiting.
     pub captured_binding: Option<ControlBinding>,
 }
@@ -254,6 +281,26 @@ pub struct App {
     pub tavern_open: bool,
     pub tavern_character: usize,
     pub tavern_status: String,
+    pub port_panel_hidden: bool,
+    pub pointer_hovered: Option<ActionId>,
+    pub pointer_active: Option<ActionId>,
+    pub touch_mode: TouchMode,
+    touch_controls: Option<TouchControls>,
+    touch_surface: (u32, u32),
+    touch_was_active: bool,
+    primary_touch: Option<u64>,
+    virtual_left_was: bool,
+    virtual_right_was: bool,
+    virtual_up_was: bool,
+    virtual_down_was: bool,
+    pending_turn: i8,
+    host_size: (u32, u32),
+    ui_world: ResolvedState,
+    ui_market: ResolvedState,
+    ui_tavern: ResolvedState,
+    ui_chart: ResolvedState,
+    ui_journal: ResolvedState,
+    ui_intro: ResolvedState,
     abandon_armed: bool,
     hd_buffer: Option<Framebuffer>,
     sound_level: SoundLevel,
@@ -301,6 +348,26 @@ impl Default for App {
             tavern_open: false,
             tavern_character: 0,
             tavern_status: String::new(),
+            port_panel_hidden: false,
+            pointer_hovered: None,
+            pointer_active: None,
+            touch_mode: TouchMode::Auto,
+            touch_controls: None,
+            touch_surface: (0, 0),
+            touch_was_active: false,
+            primary_touch: None,
+            virtual_left_was: false,
+            virtual_right_was: false,
+            virtual_up_was: false,
+            virtual_down_was: false,
+            pending_turn: 0,
+            host_size: (1920, 1080),
+            ui_world: ResolvedState::default(),
+            ui_market: ResolvedState::default(),
+            ui_tavern: ResolvedState::default(),
+            ui_chart: ResolvedState::default(),
+            ui_journal: ResolvedState::default(),
+            ui_intro: ResolvedState::default(),
             abandon_armed: false,
             hd_buffer: None,
             sound_level: SoundLevel::Discreet,
@@ -368,6 +435,10 @@ impl App {
     pub fn open_main_menu(&mut self) {
         self.menu.open_main();
         self.paused = false;
+    }
+
+    pub fn abandon_armed(&self) -> bool {
+        self.abandon_armed
     }
 
     pub fn open_tavern(&mut self) {
@@ -490,6 +561,7 @@ impl App {
             &mut self.audio,
             &mut self.display,
             &mut self.controls,
+            &mut self.touch_mode,
         );
         if self.audio != audio_before {
             self.preferences_dirty = true;
@@ -538,13 +610,20 @@ impl App {
                 self.pending_cues.push(Cue::UiConfirm);
                 self.preferences_dirty = true;
             }
+            MenuOutcome::TouchModeChanged => {
+                self.pending_cues.push(Cue::UiConfirm);
+                self.touch_controls = None;
+                self.touch_surface = (0, 0);
+            }
         }
     }
 
     pub fn render(&mut self, framebuffer: &mut Framebuffer) {
+        self.host_size = (framebuffer.width(), framebuffer.height());
         let (target_w, target_h) = self.display.size();
         if framebuffer.width() == target_w && framebuffer.height() == target_h {
             self.draw_logical(framebuffer);
+            self.draw_touch_overlay(framebuffer);
             return;
         }
         let needs_new = !matches!(
@@ -572,19 +651,41 @@ impl App {
             );
         }
         self.hd_buffer = Some(buffer);
+        self.draw_touch_overlay(framebuffer);
+    }
+
+    fn draw_touch_overlay(&self, framebuffer: &mut Framebuffer) {
+        if !self.touch_controls_active() {
+            return;
+        }
+        if let Some(touch) = self.touch_controls.as_ref()
+            && touch.is_visible()
+        {
+            touch.draw(framebuffer);
+        }
     }
 
     fn draw_logical(&mut self, framebuffer: &mut Framebuffer) {
         if self.menu.active() {
             match self.menu.mode() {
                 MenuMode::Main => {
-                    self.menu
-                        .draw(framebuffer, &self.audio, self.display, &self.controls);
+                    self.menu.draw(
+                        framebuffer,
+                        &self.audio,
+                        self.display,
+                        &self.controls,
+                        self.touch_mode,
+                    );
                 }
                 MenuMode::Pause => {
                     crate::draw::scene(framebuffer, self);
-                    self.menu
-                        .draw(framebuffer, &self.audio, self.display, &self.controls);
+                    self.menu.draw(
+                        framebuffer,
+                        &self.audio,
+                        self.display,
+                        &self.controls,
+                        self.touch_mode,
+                    );
                 }
             }
         } else {
@@ -841,6 +942,148 @@ impl App {
         self.sound_level
     }
 
+    fn touch_controls_active(&self) -> bool {
+        !self.menu.active()
+            && !self.intro
+            && self.market_port.is_none()
+            && !self.chart_open
+            && !self.journal_open
+            && !self.tavern_open
+            && !self.paused
+    }
+
+    fn ensure_touch_controls(&mut self, surface: (u32, u32)) {
+        if self.touch_controls.is_none() || self.touch_surface != surface {
+            self.touch_controls = build_touch_controls(self.touch_mode, surface).ok();
+            self.touch_surface = surface;
+        }
+    }
+
+    pub fn cycle_touch_mode(&mut self) {
+        self.touch_mode = self.touch_mode.next();
+        self.touch_controls = None;
+        self.touch_surface = (0, 0);
+    }
+
+    fn suspend_pointer_surfaces(&mut self) {
+        self.ui_world.suspend();
+        self.ui_market.suspend();
+        self.ui_tavern.suspend();
+        self.ui_chart.suspend();
+        self.ui_journal.suspend();
+        self.ui_intro.suspend();
+        self.pointer_hovered = None;
+        self.pointer_active = None;
+    }
+
+    fn apply_pointer(&mut self, controls: &mut Controls) {
+        if self.docked_port().is_none() {
+            self.port_panel_hidden = false;
+        }
+        if controls.pointer_focus_lost {
+            self.suspend_pointer_surfaces();
+            return;
+        }
+        let snapshot = PointerSnapshot::from_controls(controls);
+        let interaction = if self.intro {
+            let targets = [UiTarget::new(INTRO_START_ACTION, INTRO_START)];
+            update_pointer(&mut self.ui_intro, snapshot, &targets)
+        } else if self.tavern_open {
+            let character = self.tavern_character;
+            let active = self.contract.active.is_some();
+            let targets = tavern_targets(character, active);
+            update_pointer(&mut self.ui_tavern, snapshot, &targets)
+        } else if self.market_port.is_some() {
+            let targets = market_targets();
+            update_pointer(&mut self.ui_market, snapshot, &targets)
+        } else if self.journal_open {
+            let targets = [UiTarget::new(JOURNAL_BACK_ACTION, JOURNAL_BACK)];
+            update_pointer(&mut self.ui_journal, snapshot, &targets)
+        } else if self.chart_open {
+            let targets = [UiTarget::new(CHART_BACK_ACTION, CHART_BACK)];
+            update_pointer(&mut self.ui_chart, snapshot, &targets)
+        } else if self.paused {
+            self.pointer_hovered = None;
+            self.pointer_active = None;
+            return;
+        } else {
+            let docked = self.docked_port().is_some();
+            let hidden = self.port_panel_hidden;
+            let targets = world_targets(docked, hidden);
+            update_pointer(&mut self.ui_world, snapshot, &targets)
+        };
+        self.pointer_hovered = interaction.hovered;
+        self.pointer_active = interaction.active;
+        let Some(action) = interaction.activation else {
+            return;
+        };
+        match action {
+            WORLD_MARKET | PORT_MARKET_ACTION => {
+                if self.docked_port().is_some() {
+                    controls.market = true;
+                }
+            }
+            WORLD_TAVERN | PORT_TAVERN_ACTION => {
+                if self.docked_port().is_some() {
+                    controls.tavern = true;
+                }
+            }
+            WORLD_CHART => controls.chart = true,
+            WORLD_JOURNAL => controls.journal = true,
+            WORLD_PAUSE => {
+                self.open_pause_menu();
+            }
+            PORT_CLOSE_ACTION => self.port_panel_hidden = true,
+            INTRO_START_ACTION => controls.market = true,
+            MARKET_BUY_ACTION => {
+                self.market_side = Side::Buy;
+                self.market_feedback.clear();
+            }
+            MARKET_SELL_ACTION => {
+                self.market_side = Side::Sell;
+                self.market_feedback.clear();
+            }
+            MARKET_MINUS_ACTION => {
+                controls.market_quantity = -1;
+                controls.market_fast = false;
+            }
+            MARKET_PLUS_ACTION => {
+                controls.market_quantity = 1;
+                controls.market_fast = false;
+            }
+            MARKET_MINUS5_ACTION => {
+                controls.market_quantity = -1;
+                controls.market_fast = true;
+            }
+            MARKET_PLUS5_ACTION => {
+                controls.market_quantity = 1;
+                controls.market_fast = true;
+            }
+            MARKET_CONFIRM_ACTION => controls.market = true,
+            MARKET_BACK_ACTION => controls.market_close = true,
+            TAVERN_PRIMARY_ACTION => controls.market = true,
+            TAVERN_SECONDARY_ACTION => controls.market_side = true,
+            TAVERN_BACK_ACTION => controls.pause = true,
+            JOURNAL_BACK_ACTION => controls.journal = true,
+            CHART_BACK_ACTION => controls.chart = true,
+            other => {
+                if let Some(index) = MARKET_GOOD_ACTIONS.iter().position(|id| *id == other)
+                    && self.market_good != index
+                {
+                    self.market_good = index;
+                    self.market_feedback.clear();
+                } else if let Some(index) =
+                    TAVERN_SPEAKER_ACTIONS.iter().position(|id| *id == other)
+                    && self.tavern_character != index
+                {
+                    self.tavern_character = index;
+                    self.abandon_armed = false;
+                    self.tavern_status.clear();
+                }
+            }
+        }
+    }
+
     fn reset(&mut self) {
         self.sim = Simulation::default();
         self.economy = Economy::default();
@@ -853,6 +1096,19 @@ impl App {
         self.tavern_open = false;
         self.tavern_character = 0;
         self.tavern_status.clear();
+        self.port_panel_hidden = false;
+        self.pointer_hovered = None;
+        self.pointer_active = None;
+        self.primary_touch = None;
+        self.touch_was_active = false;
+        self.touch_controls = None;
+        self.touch_surface = (0, 0);
+        self.virtual_left_was = false;
+        self.virtual_right_was = false;
+        self.virtual_up_was = false;
+        self.virtual_down_was = false;
+        self.pending_turn = 0;
+        self.suspend_pointer_surfaces();
         self.abandon_armed = false;
         self.first_voyage = FirstVoyage::default();
         self.cargo_cost = [0; 3];
@@ -876,13 +1132,136 @@ impl App {
         self.clear_pending();
     }
 
+    pub fn read_controls_for_size(&mut self, input: &Input, host_size: (u32, u32)) -> Controls {
+        self.host_size = host_size;
+        self.read_controls(input)
+    }
+
     pub fn read_controls(&mut self, input: &Input) -> Controls {
         let connected: Vec<_> = input.gamepad_ids().map(GamepadId::as_usize).collect();
         self.gamepad = select_gamepad(self.gamepad, &connected);
-        self.controls.update(input);
+        let host = self.host_size;
+
+        // Pointer/touch positions arrive from GPE in framebuffer coordinates
+        // (viewport/letterbox already applied). Convert once to logical space.
+        let mut p_pos = input
+            .mouse_position()
+            .and_then(|position| framebuffer_to_logical(position, host));
+        let mouse_left = input.mouse_button(MouseButton::Left);
+        let mut p_down = mouse_left.pressed();
+        let mut p_up = mouse_left.released();
+        let mut p_held = mouse_left.held();
+        let mut p_cancel = false;
+        let mut p_touch = false;
+        for touch in input.touches() {
+            match touch.phase {
+                TouchPhase::Started => {
+                    if self.primary_touch.is_none() {
+                        self.primary_touch = Some(touch.id);
+                        p_pos = touch
+                            .position
+                            .and_then(|position| framebuffer_to_logical(position, host));
+                        p_down = true;
+                        p_held = true;
+                        p_touch = true;
+                    }
+                }
+                TouchPhase::Moved => {
+                    if self.primary_touch == Some(touch.id) {
+                        p_pos = touch
+                            .position
+                            .and_then(|position| framebuffer_to_logical(position, host));
+                        p_touch = true;
+                    }
+                }
+                TouchPhase::Ended => {
+                    if self.primary_touch == Some(touch.id) {
+                        p_pos = touch
+                            .position
+                            .and_then(|position| framebuffer_to_logical(position, host));
+                        p_up = true;
+                        p_held = false;
+                        p_touch = true;
+                        self.primary_touch = None;
+                    }
+                }
+                TouchPhase::Cancelled => {
+                    if self.primary_touch == Some(touch.id) {
+                        p_cancel = true;
+                        p_up = true;
+                        p_held = false;
+                        p_touch = true;
+                        self.primary_touch = None;
+                    }
+                }
+            }
+        }
+        let pointer_focus_lost = !input.window_focused();
+
+        // GPE touch controls only own gameplay frames, never a menu or modal.
+        let gameplay_active = self.touch_controls_active();
+        if gameplay_active && !self.touch_was_active {
+            self.ensure_touch_controls(host);
+            if let Some(touch) = self.touch_controls.as_mut() {
+                self.controls.reset_touch(touch);
+            }
+        } else if !gameplay_active
+            && self.touch_was_active
+            && let Some(touch) = self.touch_controls.as_mut()
+        {
+            self.controls.reset_touch(touch);
+        }
+        self.touch_was_active = gameplay_active;
+        if gameplay_active {
+            self.ensure_touch_controls(host);
+        }
+
+        let mouse_action =
+            if gameplay_active && self.touch_mode == TouchMode::Visible && p_held && !p_touch {
+                input.mouse_position().and_then(|position| {
+                    self.touch_controls
+                        .as_ref()
+                        .and_then(|touch| touch_control_action_at(touch, position))
+                })
+            } else {
+                None
+            };
+        let virtual_held = if gameplay_active {
+            let touch = if self.touch_mode == TouchMode::Hidden {
+                None
+            } else {
+                self.touch_controls.as_mut()
+            };
+            self.controls
+                .update_with_virtual(input, touch, mouse_action)
+        } else {
+            self.controls.update_with_virtual(input, None, None)
+        };
+        let virtual_left = virtual_held.contains(&TOUCH_LEFT);
+        let virtual_right = virtual_held.contains(&TOUCH_RIGHT);
+        let virtual_up = virtual_held.contains(&TOUCH_UP);
+        let virtual_down = virtual_held.contains(&TOUCH_DOWN);
+        let virtual_turn = i8::from(virtual_right && !self.virtual_right_was)
+            - i8::from(virtual_left && !self.virtual_left_was);
+        let virtual_raise = virtual_up && !self.virtual_up_was;
+        let virtual_lower = virtual_down && !self.virtual_down_was;
+        self.virtual_left_was = virtual_left;
+        self.virtual_right_was = virtual_right;
+        self.virtual_up_was = virtual_up;
+        self.virtual_down_was = virtual_down;
+
         let axis = self.gamepad.map_or(0.0, |id| {
             input.gamepad_axis(GamepadId::new(id), GamepadAxis::LeftStickX)
         });
+        let pointer_fields = (
+            p_pos,
+            p_down,
+            p_up,
+            p_held,
+            p_cancel,
+            p_touch,
+            pointer_focus_lost,
+        );
         if self.menu.active() {
             let action = |id| self.controls.menu_action(id).pressed();
             return Controls {
@@ -898,6 +1277,13 @@ impl App {
                 } else {
                     None
                 },
+                pointer: pointer_fields.0,
+                pointer_down: pointer_fields.1,
+                pointer_up: pointer_fields.2,
+                pointer_held: pointer_fields.3,
+                pointer_cancel: pointer_fields.4,
+                pointer_touch: pointer_fields.5,
+                pointer_focus_lost: pointer_fields.6,
                 ..Controls::default()
             };
         }
@@ -933,6 +1319,16 @@ impl App {
                 || raise.held()
                 || lower.held()
                 || axis.abs() >= 0.35,
+            pointer: pointer_fields.0,
+            pointer_down: pointer_fields.1,
+            pointer_up: pointer_fields.2,
+            pointer_held: pointer_fields.3,
+            pointer_cancel: pointer_fields.4,
+            pointer_touch: pointer_fields.5,
+            pointer_focus_lost: pointer_fields.6,
+            virtual_turn,
+            virtual_raise,
+            virtual_lower,
             captured_binding: None,
         }
     }
@@ -946,6 +1342,16 @@ impl App {
             self.sound_level = self.sound_level.cycle();
             self.audio = self.sound_level.preset();
             self.preferences_dirty = true;
+        }
+        self.apply_pointer(&mut controls);
+        if controls.virtual_turn != 0 {
+            self.pending_turn = controls.virtual_turn.signum();
+        }
+        if controls.virtual_raise {
+            controls.raise = true;
+        }
+        if controls.virtual_lower {
+            controls.lower = true;
         }
         if self.intro {
             if controls.market
@@ -1048,8 +1454,13 @@ impl App {
             self.accumulator -= step;
             let previous = self.sim.position;
             let before_ports = self.sim.ports_inside;
+            let rudder = if self.pending_turn != 0 {
+                std::mem::take(&mut self.pending_turn)
+            } else {
+                controls.rudder
+            };
             self.sim.tick(Command {
-                rudder: controls.rudder,
+                rudder,
                 raise: std::mem::take(&mut self.pending_raise),
                 lower: std::mem::take(&mut self.pending_lower),
             });
@@ -1102,6 +1513,7 @@ impl App {
         self.accumulator = Duration::ZERO;
         self.pending_raise = false;
         self.pending_lower = false;
+        self.pending_turn = 0;
     }
 }
 

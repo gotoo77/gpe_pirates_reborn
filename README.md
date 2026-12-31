@@ -6,6 +6,29 @@ Carte, graphismes, textes et données seront originaux. Aucun code ou asset prop
 
 ## Statut
 
+**Pirates Reborn — Une mer à toucher**, sur `exp/pirates-dev-autonome-05`, dérivé de `exp/pirates-dev-autonome-04` (`84442e7983a87129cbd888ac84186d51abe63e21`). Toutes les interfaces visibles sont désormais actionnables au clavier/manette **et** au pointeur/tactile : menus, options audio/affichage/commandes, marché, taverne, HUD, carte, journal et briefing. Le jeu propose des contrôles tactiles GPE (`TouchControls`) pour la barre et les voiles, activés au premier toucher ou forçables dans `Options → Affichage → COMMANDES À L'ÉCRAN`, afin de jouer le premier voyage sans clavier en Web/WASM paysage. Le monde maritime est enrichi : îles à végétation zonée par île (canne, chantier, forge, forêt), mer à houle et hauts-fonds, panneau de port ancré et masquable, étiquettes de navires sans chevauchement, HUD compact et carte marine hachurée. Les règles économiques, de navigation, de collision, le trafic, les contrats et le pin GPE `9ea92c068795f4e924b4cb9dd50cbb9ff13d3ef5` sont préservés. Détails, captures avant/après, tests et mesures : [Une mer à toucher](docs/p8-une-mer-a-toucher.md) et [Règles d'intégration UI GPE](docs/gpe-ui-integration-rules.md).
+
+### Lancer le candidat « Une mer à toucher »
+
+```bash
+cd /home/gduval/dev/pirates-dev-autonome-05 && cargo run --locked --release --bin pirates-reborn
+```
+
+Version Web locale :
+
+```bash
+cd /home/gduval/dev/pirates-dev-autonome-05 && python3 -B scripts/package_web.py && python3 -m http.server 8765 --bind 127.0.0.1 --directory dist
+# ouvrir http://127.0.0.1:8765/
+```
+
+Commandes : clavier/manette inchangés (`Entrée`/Sud marché/confirmer, `E`/gâchette droite taverne, flèches barre/voiles, `Tab`/Nord achat-vente, `Échap`/Start pause-retour, `H` journal, `M` carte, `S` son, `R` nouvelle partie) ; souris/tactile : boutons du menu, options, marché, taverne, HUD, carte et journal, et contrôles virtuels de barre/voiles (`Auto`, `Visibles`, `Masquées`).
+
+### Captures « Une mer à toucher »
+
+![Mer et interface P05](docs/screenshots/go5-sea-port-brise.png)
+
+[Menu principal](docs/screenshots/go5-main-menu.png) · [Port-Phare](docs/screenshots/go5-port-phare.png) · [Port-Anse](docs/screenshots/go5-port-anse.png) · [Marché](docs/screenshots/go5-market.png) · [Taverne](docs/screenshots/go5-tavern-basile.png) · [Carte](docs/screenshots/go5-chart.png) · [Journal](docs/screenshots/go5-journal.png) · [Commandes tactiles](docs/screenshots/go5-touch-landscape.png) · [Navigateur tactile - Port-Phare](docs/screenshots/go5-browser-touch-port-phare.png) · [Navigateur tactile - livraison](docs/screenshots/go5-browser-touch-delivered.png)
+
 **Pirates Reborn — L'Archipel vivant**, sur `exp/pirates-dev-autonome-04`, dérivé de `exp/pirates-dev-autonome-03` (`a94bdc698335a8867c858bea1b53f204fd237ec2`). Le monde maritime vit désormais sans le joueur : **3 navires marchands autonomes** (La Belle-Brise, L'Étoile d'Anse, Le Vent de Phare) suivent des routes en points de passage vérifiées contre les terres, chargent et déchargent de vrais lots dans les stocks des ports, font réagir les prix et alimentent les rumeurs. À quai, la **taverne** (**E** / gâchette droite) permet de rencontrer Basile l'aubergiste, le marchand local, **Mara** la capitaine marchande et Elias le marin cartographe, avec des dialogues fondés sur les événements réellement enregistrés par la simulation. Mara propose un **contrat de livraison** facultatif : livrer 8 unités d'une marchandise à un autre port contre une prime fixe, en achetant le lot au marché normal. Les règles du commerce joueur, de navigation, de collision et le pin GPE `9ea92c068795f4e924b4cb9dd50cbb9ff13d3ef5` sont inchangés ; P2.0 reste gelé. Détails, captures, tests, mesures et limites : [L'Archipel vivant](docs/p7-archipel-vivant.md) et [provenance des assets](ASSETS.md).
 
 ### Lancer le candidat « L'Archipel vivant »
@@ -125,6 +148,9 @@ Le [rapport P1.1](docs/p11-validation.md) présente les captures, les performanc
 - [GPE Baseline](docs/p5-gpe-baseline.md) : menus, commandes réassignables, audio, typographie, tests, avant/après et delta GPE proposé.
 - [HD](docs/p6-hd.md) : rendu natif 1080p/1440p, typographie OFL et pack artistique HD.
 - [L'Archipel vivant](docs/p7-archipel-vivant.md) : trafic marchand autonome, économie connectée, taverne et contrats de livraison.
+- [Une mer à toucher](docs/p8-une-mer-a-toucher.md) : interfaces clavier/manette/souris/tactile, contrôles tactiles GPE, direction artistique et validations P05.
+- [Règles d'intégration UI GPE](docs/gpe-ui-integration-rules.md) : règle multimodale pour les jeux GPE.
+- [Besoins d'assets futurs](ASSET-NEEDS.md) : souhaits non bloquants pour une passe artistique ultérieure.
 
 ## Jouer en natif
 

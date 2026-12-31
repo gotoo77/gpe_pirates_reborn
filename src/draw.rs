@@ -6,6 +6,13 @@ use crate::{
         STEER_RIGHT, SWITCH_SIDE, TAVERN,
     },
     economy::{CAPACITY, GOODS, Side},
+    interface::{
+        CHART_BACK, CHART_BUTTON, INTRO_START, JOURNAL_BACK, JOURNAL_BUTTON, MARKET_BACK,
+        MARKET_BUTTON, MARKET_BUY_TAB, MARKET_CONFIRM, MARKET_MINUS, MARKET_MINUS5, MARKET_PLUS,
+        MARKET_PLUS5, MARKET_QTY, MARKET_SELL_TAB, PAUSE_BUTTON, PORT_ART, PORT_CLOSE, PORT_MARKET,
+        PORT_PANEL, PORT_TAVERN, TAVERN_BACK, TAVERN_BUTTON, TAVERN_PRIMARY, TAVERN_SECONDARY,
+        tavern_speaker_rect,
+    },
     navigation::{
         HEADING_NAMES, HEADINGS, HUD_HEIGHT, ISLANDS, PORTS, SCALE, SEA_SITES, SeaSiteKind, WORLD,
         camera_for, land_contains,
@@ -258,6 +265,90 @@ fn label_outlined(
 ) {
     fb.draw_text_left(font, text, x + 1, y + 1, px, INK);
     fb.draw_text_left(font, text, x, y, px, color);
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ButtonState {
+    hovered: bool,
+    active: bool,
+    enabled: bool,
+}
+
+impl ButtonState {
+    const fn new(hovered: bool, active: bool) -> Self {
+        Self {
+            hovered,
+            active,
+            enabled: true,
+        }
+    }
+}
+
+fn ui_button_colors(state: ButtonState) -> (Pixel, Pixel, Pixel) {
+    let ButtonState {
+        hovered,
+        active,
+        enabled,
+    } = state;
+    if !enabled {
+        (INK, Pixel::rgb(48, 68, 72), MUTED)
+    } else if active {
+        (GOLD, PAPER, INK)
+    } else if hovered {
+        (Pixel::rgb(28, 66, 74), PAPER, PAPER)
+    } else {
+        (PANEL, Pixel::rgb(120, 110, 78), PAPER)
+    }
+}
+
+fn draw_ui_button(
+    fb: &mut View,
+    font: &mut OutlineFont,
+    rect: Rect,
+    label: &str,
+    state: ButtonState,
+    font_px: f32,
+) {
+    let (background, border, color) = ui_button_colors(state);
+    fb.fill_rect(
+        rect.x,
+        rect.y,
+        rect.width as i32,
+        rect.height as i32,
+        background,
+    );
+    fb.draw_rect(
+        rect.x,
+        rect.y,
+        rect.width as i32,
+        rect.height as i32,
+        border,
+    );
+    if state.hovered && state.enabled && !state.active {
+        fb.draw_rect(
+            rect.x + 2,
+            rect.y + 2,
+            rect.width as i32 - 4,
+            rect.height as i32 - 4,
+            Pixel::rgb(248, 235, 198),
+        );
+    }
+    let ty = rect.y + ((rect.height as i32 - font_px.round() as i32) / 2).max(0);
+    fb.draw_text_center(
+        font,
+        label,
+        rect.x + rect.width as i32 / 2,
+        ty,
+        font_px,
+        color,
+    );
+}
+
+fn ui_state(app: &App, action: gotoo_pixel_engine::ActionId) -> (bool, bool) {
+    (
+        app.pointer_hovered == Some(action),
+        app.pointer_active == Some(action),
+    )
 }
 
 // A stable texture hash, not procedural geography or simulation randomness.
@@ -518,26 +609,6 @@ pub fn ship(fb: &mut Framebuffer, x: i32, y: i32, heading: u8, sails: bool) {
     }
 }
 
-fn palm(fb: &mut View, x: i32, y: i32) {
-    fb.fill_rect(x - 5, y + 8, 17, 4, Pixel::rgb(48, 99, 54));
-    fb.draw_line(x + 2, y + 8, x, y - 4, WOOD);
-    fb.draw_line(x + 3, y + 8, x + 1, y - 4, GOLD);
-    for (dx, dy) in [
-        (-10, -1),
-        (-8, -6),
-        (0, -9),
-        (8, -6),
-        (11, 0),
-        (6, 4),
-        (-6, 3),
-    ] {
-        fb.draw_line(x, y - 4, x + dx, y + dy, Pixel::rgb(29, 92, 57));
-        fb.draw_line(x, y - 5, x + dx, y + dy - 2, Pixel::rgb(82, 145, 57));
-        fb.draw_line(x, y - 6, x + dx / 2, y + dy - 3, Pixel::rgb(143, 173, 65));
-    }
-    fb.draw(x, y - 4, GOLD);
-}
-
 fn sugar_canes(fb: &mut View, x: i32, y: i32) {
     fb.fill_rect(x - 10, y + 6, 21, 3, Pixel::rgb(48, 99, 54));
     for (index, dx) in (-10..=9).step_by(4).enumerate() {
@@ -666,6 +737,42 @@ fn build_island_art(scale: f32) -> [IslandArt; 4] {
         let phys_w = ((w as f32 + 32.0) * scale).ceil().max(1.0) as u32;
         let phys_h = ((h as f32 + 32.0) * scale).ceil().max(1.0) as u32;
         let mut framebuffer = Framebuffer::new(phys_w, phys_h);
+        // Each island has its own vegetation register: sugar plain, shipyard
+        // woods, rocky forge island and the wild Dorsale ridge.
+        let (sand, sand_light, grass_light, grass_mid, grass_dark, forest_dark) = match i {
+            0 => (
+                Pixel::rgb(238, 222, 163),
+                Pixel::rgb(219, 201, 136),
+                Pixel::rgb(120, 154, 72),
+                Pixel::rgb(96, 137, 62),
+                Pixel::rgb(76, 118, 55),
+                Pixel::rgb(53, 95, 51),
+            ),
+            1 => (
+                Pixel::rgb(236, 220, 162),
+                Pixel::rgb(214, 195, 129),
+                Pixel::rgb(108, 143, 66),
+                Pixel::rgb(84, 124, 57),
+                Pixel::rgb(64, 103, 50),
+                Pixel::rgb(43, 82, 46),
+            ),
+            2 => (
+                Pixel::rgb(239, 222, 158),
+                Pixel::rgb(216, 196, 126),
+                Pixel::rgb(126, 153, 78),
+                Pixel::rgb(101, 131, 66),
+                Pixel::rgb(80, 111, 58),
+                Pixel::rgb(57, 88, 52),
+            ),
+            _ => (
+                Pixel::rgb(236, 221, 164),
+                Pixel::rgb(212, 193, 130),
+                Pixel::rgb(100, 141, 64),
+                Pixel::rgb(76, 120, 55),
+                Pixel::rgb(57, 98, 49),
+                Pixel::rgb(36, 75, 45),
+            ),
+        };
         for yy in 0..phys_h {
             for xx in 0..phys_w {
                 let lx = ((xx as f32 / scale).floor() as usize).min(logical_w - 1);
@@ -677,28 +784,36 @@ fn build_island_art(scale: f32) -> [IslandArt; 4] {
                 let phys_x = ((origin[0] as f32 * scale).round() as i32) + xx as i32;
                 let phys_y = ((origin[1] as f32 * scale).round() as i32) + yy as i32;
                 let g = grain(phys_x / 3, phys_y / 2);
-                let g2 = grain(phys_x / 9 + 31, phys_y / 7 + 17);
                 let color = if mask[p] {
                     if d < 2 {
-                        Pixel::rgb(238, 222, 163)
-                    } else if d < 6 + (g % 4) as i32 {
-                        Pixel::rgb(211 + (g % 13) as u8, 191 + (g % 12) as u8, 124)
-                    } else if (wx / 13 + wy / 19 + (g2 % 4) as i32).rem_euclid(7) == 0 {
-                        Pixel::rgb(120, 157, 68)
-                    } else if g2 % 11 < 2 {
-                        Pixel::rgb(63, 108, 52)
-                    } else if g % 7 < 2 {
-                        Pixel::rgb(77, 124, 56)
+                        sand
+                    } else if d < 5 + (g % 3) as i32 {
+                        sand_light
                     } else {
-                        Pixel::rgb(93, 139, 59)
+                        // Layered organic vegetation noise (no repeating checker):
+                        // big groves, mid clearings and fine dither, darker inland.
+                        let big = grain(wx / 17 + i as i32 * 31, wy / 13 + 5) % 100;
+                        let mid = grain(wx / 7 + 11, wy / 6 + i as i32 * 17) % 100;
+                        let fine = grain(wx / 3 + 3, wy / 3 + 23) % 100;
+                        let deep = d.min(26) as u32;
+                        let value = big / 2 + mid / 3 + fine / 5 + deep * 2;
+                        if value < 58 {
+                            forest_dark
+                        } else if value < 84 {
+                            grass_dark
+                        } else if value < 116 {
+                            grass_mid
+                        } else {
+                            grass_light
+                        }
                     }
                 } else if d == 0 {
                     FOAM
                 } else if d <= 2 + (g % 3) as i32 {
                     Pixel::rgb(35, 147, 143)
-                } else if d <= 6 + (g % 4) as i32 {
+                } else if d <= 7 + (g % 4) as i32 {
                     Pixel::rgb(22, 112, 126)
-                } else if d <= 10 + (g % 5) as i32 {
+                } else if d <= 12 + (g % 5) as i32 {
                     Pixel::rgb(16, 85, 109)
                 } else {
                     Pixel::rgba(0, 0, 0, 0)
@@ -708,89 +823,106 @@ fn build_island_art(scale: f32) -> [IslandArt; 4] {
         }
         {
             let mut view = View::nested(&mut framebuffer, scale, origin);
-            let footprint_fits = |lx: i32, ly: i32, half: i32| -> bool {
+            let can_place = |lx: i32, ly: i32, half: i32| -> bool {
+                if lx - half < 0
+                    || ly - half < 0
+                    || lx + half >= logical_w as i32
+                    || ly + half >= logical_h as i32
+                {
+                    return false;
+                }
                 (-half..=half).all(|dy| {
                     (-half..=half).all(|dx| {
                         let xx = lx + dx;
                         let yy = ly + dy;
-                        xx >= 0
-                            && yy >= 0
-                            && (xx as usize) < logical_w
-                            && (yy as usize) < logical_h
-                            && mask[yy as usize * logical_w + xx as usize]
+                        let p = yy as usize * logical_w + xx as usize;
+                        mask[p] && distance[p] > 6
                     })
                 })
             };
-            // Inland rock outcrops and themed details. Every decorative
-            // footprint is checked against land; no floating trees or rock
-            // outside collisions.
-            for k in 0..45 {
-                let g = grain(k, i as i32 + 11);
-                let local_x = 18 + (g % (logical_w as u32 - 36)) as i32;
-                let local_y = 22 + ((g >> 12) % (logical_h as u32 - 44)) as i32;
-                let on_land = [[-14, -15], [14, -15], [-14, 14], [14, 14], [0, 0]]
-                    .iter()
-                    .all(|[dx, dy]| {
-                        let xx = local_x + dx;
-                        let yy = local_y + dy;
-                        mask[yy as usize * logical_w + xx as usize]
-                            && distance[yy as usize * logical_w + xx as usize] > 8
-                    });
-                if !on_land {
-                    continue;
+            let place_atlas = |view: &mut View, cell: usize, tx: i32, ty: i32, size: i32| -> bool {
+                let lx = tx - origin[0];
+                let ly = ty - origin[1];
+                if !can_place(lx, ly, size / 2) {
+                    return false;
                 }
-                let tx = origin[0] + local_x;
-                let ty = origin[1] + local_y;
-                if k % 4 == 0 {
-                    for row in 0..14 {
-                        view.draw_line(
-                            tx - row / 2,
-                            ty - row,
-                            tx + row / 2 + 3,
-                            ty - row,
-                            Pixel::rgb(103, 101, 76),
-                        );
-                    }
-                    view.draw_line(tx, ty - 13, tx - 5, ty, Pixel::rgb(183, 164, 113));
-                    view.draw_line(tx + 1, ty - 11, tx + 5, ty - 1, Pixel::rgb(74, 86, 68));
-                } else {
-                    let atlas_choice = match k % 9 {
-                        1 => Some((0, 20)),
-                        4 => Some((1, 20)),
-                        7 => Some((2, 18)),
-                        _ => None,
-                    };
-                    if let Some((cell, size)) = atlas_choice
-                        && footprint_fits(local_x, local_y, size / 2)
-                        && let Some(atlas) = world_atlas()
-                    {
-                        view.draw_image_region_fit_logical(
-                            atlas,
-                            WORLD_CELLS[cell],
-                            Rect {
-                                x: tx - size / 2,
-                                y: ty - size / 2,
-                                width: size as u32,
-                                height: size as u32,
-                            },
-                            ImageFit::Contain,
-                            ImageFilter::Linear,
-                        );
+                let Some(atlas) = world_atlas() else {
+                    return false;
+                };
+                view.draw_image_region_fit_logical(
+                    atlas,
+                    WORLD_CELLS[cell],
+                    Rect {
+                        x: tx - size / 2,
+                        y: ty - size / 2,
+                        width: size as u32,
+                        height: size as u32,
+                    },
+                    ImageFit::Contain,
+                    ImageFilter::Linear,
+                );
+                true
+            };
+            let center_x = origin[0] + (logical_w as i32) / 2;
+            let center_y = origin[1] + (logical_h as i32) / 2;
+
+            // Dense forest massifs first, then palm groves and rock outcrops.
+            for (cell, dx, dy, size) in [
+                (1, -72, -58, 36),
+                (1, 0, -78, 40),
+                (1, 72, -54, 34),
+                (1, -58, 22, 38),
+                (1, 54, 26, 36),
+                (1, -10, 68, 34),
+            ] {
+                let _ = place_atlas(&mut view, cell, center_x + dx, center_y + dy, size);
+            }
+            for (cell, dx, dy, size) in [
+                (0, -92, 8, 19),
+                (0, 90, 2, 19),
+                (0, -42, -92, 18),
+                (0, 48, -90, 18),
+                (0, -82, 72, 18),
+                (0, 78, 70, 18),
+                (0, 8, 12, 17),
+            ] {
+                let _ = place_atlas(&mut view, cell, center_x + dx, center_y + dy, size);
+            }
+            for (dx, dy, size) in [(-46, -20, 13), (36, 4, 15), (12, 50, 12), (-22, 48, 12)] {
+                let _ = place_atlas(&mut view, 2, center_x + dx, center_y + dy, size);
+            }
+
+            // Themed production just outside each port town: sugar canes,
+            // charpentier timber and forge marks. All stay strictly on land.
+            if i < 3 {
+                let (tx, ty, _) = TOWNS[i][0];
+                for (ox, oy) in [(-38, 18), (34, 26), (-6, 42)] {
+                    let px = tx + ox;
+                    let py = ty + oy;
+                    let lx = px - origin[0];
+                    let ly = py - origin[1];
+                    if !can_place(lx, ly, 8) {
                         continue;
                     }
-                    if k % 5 == 1 {
-                        match i {
-                            0 => sugar_canes(&mut view, tx, ty),
-                            1 => timber_stack(&mut view, tx, ty),
-                            _ => forge_mark(&mut view, tx, ty),
-                        }
-                    } else {
-                        palm(&mut view, tx, ty);
+                    match i {
+                        0 => sugar_canes(&mut view, px, py),
+                        1 => timber_stack(&mut view, px, py),
+                        _ => forge_mark(&mut view, px, py),
+                    }
+                }
+            }
+            if i == 3 {
+                // Grande Dorsale: wild interior, no town.
+                for (ox, oy) in [(-40, 10), (42, -8), (6, 42), (-18, -44)] {
+                    let px = center_x + ox;
+                    let py = center_y + oy;
+                    if can_place(px - origin[0], py - origin[1], 8) {
+                        let _ = place_atlas(&mut view, 2, px, py, 13);
                     }
                 }
             }
             if i == 1
-                && footprint_fits(1132 - origin[0], 232 - origin[1], 8)
+                && can_place(1132 - origin[0], 232 - origin[1], 8)
                 && let Some(atlas) = world_atlas()
             {
                 view.draw_image_region_fit_logical(
@@ -811,17 +943,17 @@ fn build_island_art(scale: f32) -> [IslandArt; 4] {
                 let center_y = (TOWNS[i][0].1 + TOWNS[i][1].1 + TOWNS[i][2].1) / 3;
                 let local_cx = center_x - origin[0];
                 let local_cy = center_y - origin[1];
-                if footprint_fits(local_cx, local_cy, 12)
+                if can_place(local_cx, local_cy, 15)
                     && let Some(atlas) = world_atlas()
                 {
                     view.draw_image_region_fit_logical(
                         atlas,
                         WORLD_CELLS[3],
                         Rect {
-                            x: center_x - 14,
-                            y: center_y - 16,
-                            width: 28,
-                            height: 30,
+                            x: center_x - 17,
+                            y: center_y - 19,
+                            width: 34,
+                            height: 36,
                         },
                         ImageFit::Contain,
                         ImageFilter::Linear,
@@ -844,7 +976,34 @@ fn build_island_art(scale: f32) -> [IslandArt; 4] {
 fn ocean(fb: &mut View, cx: i32, cy: i32, sea_h: i32, ticks: u64) {
     fb.clear(SEA);
     let phase = (ticks / 8) as i32;
-    // Jittered, world-anchored streaks, with independent phases and lengths.
+    // Broad, slow swell bands, anchored in the world and drifting with the clock.
+    for gy in (cy - 80).div_euclid(74)..=(cy + sea_h + 80).div_euclid(74) {
+        for gx in (cx - 160).div_euclid(148)..=(cx + fb.width() + 160).div_euclid(148) {
+            let g = grain(gx * 5 + 13, gy * 5 + 29);
+            let x = gx * 148 + (g % 78) as i32 - cx;
+            let y = gy * 74 + ((g >> 8) % 46) as i32 - cy;
+            let drift = (phase + (g >> 16) as i32).rem_euclid(26) - 13;
+            let length = 28 + (g % 26) as i32;
+            fb.draw_line(x + drift, y, x + drift + length, y, Pixel::rgb(15, 77, 100));
+            fb.draw_line(
+                x + drift + 12,
+                y + 3,
+                x + drift + length - 4,
+                y + 3,
+                Pixel::rgb(13, 70, 93),
+            );
+            if g.is_multiple_of(3) {
+                fb.draw_line(
+                    x + drift + 6,
+                    y - 2,
+                    x + drift + length / 2,
+                    y - 2,
+                    Pixel::rgb(38, 112, 130),
+                );
+            }
+        }
+    }
+    // Fine jittered streaks, with independent phases and lengths.
     for gy in (cy - 40).div_euclid(31)..=(cy + sea_h + 40).div_euclid(31) {
         for gx in (cx - 50).div_euclid(43)..=(cx + fb.width() + 50).div_euclid(43) {
             let g = grain(gx, gy);
@@ -1123,27 +1282,29 @@ fn port_edge_markers(fb: &mut View, app: &App, cx: i32, cy: i32, sea_h: i32) {
 }
 
 fn wake(fb: &mut View, app: &App, cx: i32, cy: i32) {
+    let speed = app.sim.effective_speed;
+    let length = i64::from((4 + speed / 1200).clamp(4, 11));
     for &(p, tick, heading) in &app.wake {
         let age = app.sim.ticks - tick;
         let x = (p[0] / SCALE) as i32 - cx;
         let y = (p[1] / SCALE) as i32 - cy;
-        let color = if age < 22 {
+        let color = if age < 20 {
             FOAM
-        } else if age < 50 {
+        } else if age < 46 {
             Pixel::rgb(56, 145, 151)
         } else {
             Pixel::rgb(26, 101, 119)
         };
         let radius = 2 + (age / 18) as i32;
         let [dx, dy] = HEADINGS[usize::from(heading)];
-        for side in [-1, 1] {
+        for side in [-1_i64, 1_i64] {
             let px = x + (-dy * i64::from(radius) * side / SCALE) as i32;
             let py = y + (dx * i64::from(radius) * side / SCALE) as i32;
             fb.draw_line(
                 px,
                 py,
-                px + (dx * 2 / SCALE) as i32,
-                py + (dy * 2 / SCALE) as i32,
+                px - (dx * length / SCALE) as i32,
+                py - (dy * length / SCALE) as i32,
                 color,
             );
         }
@@ -1283,9 +1444,6 @@ fn notice_banner(fb: &mut View, app: &App) {
     fb.fill_rect(x + width - 102, y + 13, progress, 4, GOLD);
 }
 
-const PORT_ART_WIDTH: u32 = 192;
-const PORT_ART_HEIGHT: u32 = 108;
-
 fn port_source(port: usize) -> Option<&'static Image> {
     static BRISE: OnceLock<Option<Image>> = OnceLock::new();
     static PHARE: OnceLock<Option<Image>> = OnceLock::new();
@@ -1341,30 +1499,86 @@ fn port_welcome(fb: &mut View, app: &App) {
     let Some(port) = app.docked_port() else {
         return;
     };
-    let width = PORT_ART_WIDTH as i32;
-    let height = PORT_ART_HEIGHT as i32;
-    let x = (fb.width() - width) / 2 + 12;
-    let y = 170;
-    let phys_w = ((width as f32 * fb.scale()).round() as u32).max(1);
-    let phys_h = ((height as f32 * fb.scale()).round() as u32).max(1);
-    let mut faces = typefaces();
-    fb.fill_rect(x - 4, y - 4, width + 8, height + 24, INK);
-    fb.draw_rect(x - 4, y - 4, width + 8, height + 24, GOLD);
+    if app.port_panel_hidden {
+        return;
+    }
+    let panel = PORT_PANEL;
+    fb.fill_rect(
+        panel.x + 5,
+        panel.y + 5,
+        panel.width as i32,
+        panel.height as i32,
+        Pixel::rgb(5, 15, 21),
+    );
+    fb.fill_rect(
+        panel.x,
+        panel.y,
+        panel.width as i32,
+        panel.height as i32,
+        INK,
+    );
+    fb.draw_rect(
+        panel.x,
+        panel.y,
+        panel.width as i32,
+        panel.height as i32,
+        GOLD,
+    );
+    fb.draw_rect(
+        panel.x + 4,
+        panel.y + 4,
+        panel.width as i32 - 8,
+        panel.height as i32 - 8,
+        Pixel::rgb(57, 76, 73),
+    );
+    let phys_w = fb.len(PORT_ART.width as i32);
+    let phys_h = fb.len(PORT_ART.height as i32);
     let _ = with_port_art(port, phys_w, phys_h, |image| {
-        fb.draw_image_logical(x, y, image);
+        fb.draw_image_logical(PORT_ART.x, PORT_ART.y, image);
     });
-    let label = match port {
-        0 => "Port-Brise - Accueil à quai",
-        1 => "Port-Phare - Accueil à quai",
-        _ => "Port-Anse - Accueil à quai",
-    };
+    let mut faces = typefaces();
     fb.draw_text_center(
         &mut faces.title,
-        label,
-        x + width / 2,
-        y + height + 4,
-        12.0,
+        PORTS[port].name,
+        panel.x + panel.width as i32 / 2,
+        206,
+        15.0,
         PAPER,
+    );
+    fb.draw_text_center(
+        &mut faces.data,
+        "ACCUEIL À QUAI",
+        panel.x + panel.width as i32 / 2,
+        222,
+        8.5,
+        MUTED,
+    );
+    let (hover_market, active_market) = ui_state(app, crate::interface::PORT_MARKET_ACTION);
+    draw_ui_button(
+        fb,
+        &mut faces.data,
+        PORT_MARKET,
+        &format!("{} · MARCHÉ", app.controls.primary_label(INTERACT)),
+        ButtonState::new(hover_market, active_market),
+        10.0,
+    );
+    let (hover_tavern, active_tavern) = ui_state(app, crate::interface::PORT_TAVERN_ACTION);
+    draw_ui_button(
+        fb,
+        &mut faces.data,
+        PORT_TAVERN,
+        &format!("{} · TAVERNE", app.controls.primary_label(TAVERN)),
+        ButtonState::new(hover_tavern, active_tavern),
+        10.0,
+    );
+    let (hover_close, active_close) = ui_state(app, crate::interface::PORT_CLOSE_ACTION);
+    draw_ui_button(
+        fb,
+        &mut faces.data,
+        PORT_CLOSE,
+        "MASQUER",
+        ButtonState::new(hover_close, active_close),
+        8.0,
     );
 }
 
@@ -1443,38 +1657,39 @@ fn with_portrait<R>(
     Some(draw(image))
 }
 
-fn tavern_action_hint(app: &App, port: usize) -> String {
+fn tavern_primary_label(app: &App, port: usize) -> Option<String> {
     if app.tavern_character != MARA {
-        return String::new();
+        return None;
     }
     if let Some(active) = app.contract.active {
         let offer = active.offer;
-        if offer.destination == port {
-            if app.economy.cargo()[offer.good] >= offer.quantity {
-                format!(
-                    "{} : remettre la cargaison et recevoir la prime  |  {} : abandonner",
-                    app.controls.action_short_label(INTERACT),
-                    app.controls.primary_label(SWITCH_SIDE)
-                )
-            } else {
-                format!(
-                    "Cargaison insuffisante - {} : abandonner le contrat",
-                    app.controls.primary_label(SWITCH_SIDE)
-                )
-            }
+        if offer.destination != port {
+            Some(format!(
+                "{} : LIVRAISON ATTENDUE À {}",
+                app.controls.action_short_label(INTERACT),
+                PORTS[offer.destination].name
+            ))
+        } else if app.economy.cargo()[offer.good] >= offer.quantity {
+            Some(format!(
+                "{} : REMETTRE {} {} (+{} OR)",
+                app.controls.action_short_label(INTERACT),
+                offer.quantity,
+                GOODS[offer.good],
+                offer.reward
+            ))
         } else {
-            format!(
-                "Livraison attendue à {}  |  {} : abandonner",
-                PORTS[offer.destination].name,
-                app.controls.primary_label(SWITCH_SIDE)
-            )
+            Some(format!(
+                "{} : REMETTRE ({} {} REQUIS)",
+                app.controls.action_short_label(INTERACT),
+                offer.quantity,
+                GOODS[offer.good]
+            ))
         }
     } else {
-        format!(
-            "{} : accepter le contrat  |  {} : sortir",
-            app.controls.action_short_label(INTERACT),
-            app.controls.primary_label(PAUSE)
-        )
+        Some(format!(
+            "{} : ACCEPTER LE CONTRAT",
+            app.controls.action_short_label(INTERACT)
+        ))
     }
 }
 
@@ -1488,26 +1703,54 @@ fn tavern(fb: &mut View, app: &App) {
         fb.draw_image_logical(0, 0, image);
     });
     let speaker = tavern::speaker(port, app.tavern_character);
+    let mut faces = typefaces();
 
-    fb.fill_rect(20, 252, 920, 22, Pixel::rgb(12, 30, 39));
-    {
-        let mut faces = typefaces();
-        for index in 0..CHARACTER_COUNT {
-            let name = tavern::speaker(port, index).name;
-            let color = if index == app.tavern_character {
-                GOLD
-            } else {
-                MUTED
-            };
-            fb.draw_text_left(
-                &mut faces.data,
-                name,
-                44 + index as i32 * 224,
-                256,
-                12.0,
-                color,
+    // Speaker strip: each name is a real pointer/touch target.
+    fb.fill_rect(20, 246, 920, 34, Pixel::rgb(12, 30, 39));
+    for index in 0..CHARACTER_COUNT {
+        let rect = tavern_speaker_rect(index);
+        let selected = index == app.tavern_character;
+        let action = crate::interface::TAVERN_SPEAKER_ACTIONS[index];
+        let (hovered, active) = ui_state(app, action);
+        let background = if active {
+            GOLD
+        } else if selected {
+            PANEL
+        } else if hovered {
+            Pixel::rgb(28, 66, 74)
+        } else {
+            Pixel::rgb(12, 30, 39)
+        };
+        fb.fill_rect(
+            rect.x,
+            rect.y,
+            rect.width as i32,
+            rect.height as i32,
+            background,
+        );
+        if selected || hovered || active {
+            fb.draw_rect(
+                rect.x,
+                rect.y,
+                rect.width as i32,
+                rect.height as i32,
+                if active { PAPER } else { GOLD },
             );
         }
+        fb.draw_text_left(
+            &mut faces.data,
+            tavern::speaker(port, index).name,
+            rect.x + 14,
+            rect.y + 8,
+            12.0,
+            if active {
+                INK
+            } else if selected {
+                GOLD
+            } else {
+                PAPER
+            },
+        );
     }
 
     fb.fill_rect(20, 280, 920, 248, INK);
@@ -1522,7 +1765,6 @@ fn tavern(fb: &mut View, app: &App) {
         fb.draw_image_logical(36, 316, image);
     });
 
-    let mut faces = typefaces();
     let title = format!("Taverne de {}", PORTS[port].name);
     fb.draw_text_left(&mut faces.title, &title, 238, 288, 21.0, PAPER);
     fb.draw_text_left(&mut faces.title, speaker.name, 238, 314, 28.0, GOLD);
@@ -1548,8 +1790,8 @@ fn tavern(fb: &mut View, app: &App) {
     let dialogue_x = fb.x(238);
     let dialogue_y = fb.y(366);
     let dialogue_w = fb.len(672);
-    let dialogue_h = fb.len(96);
-    let dialogue_px = fb.scale() * 16.0;
+    let dialogue_h = fb.len(82);
+    let dialogue_px = fb.scale() * 15.5;
     typography::draw_block(
         &mut faces.story,
         fb.raw_fb(),
@@ -1564,57 +1806,241 @@ fn tavern(fb: &mut View, app: &App) {
         PAPER,
     );
     if !app.tavern_status.is_empty() {
-        fb.draw_text_left(&mut faces.story, &app.tavern_status, 238, 458, 14.0, GOLD);
+        fb.draw_text_left(&mut faces.story, &app.tavern_status, 238, 450, 13.0, GOLD);
     }
-    let hint = tavern_action_hint(app, port);
-    if !hint.is_empty() {
-        fb.draw_text_left(&mut faces.data, &hint, 238, 480, 11.0, PAPER);
+
+    let (back_hovered, back_active) = ui_state(app, crate::interface::TAVERN_BACK_ACTION);
+    draw_ui_button(
+        fb,
+        &mut faces.data,
+        TAVERN_BACK,
+        "FERMER",
+        ButtonState::new(back_hovered, back_active),
+        10.0,
+    );
+
+    if let Some(label) = tavern_primary_label(app, port) {
+        let (hovered, active) = ui_state(app, crate::interface::TAVERN_PRIMARY_ACTION);
+        let (background, border, color) = if active {
+            (GOLD, PAPER, INK)
+        } else if hovered {
+            (Pixel::rgb(28, 66, 74), PAPER, PAPER)
+        } else {
+            (PANEL, GOLD, PAPER)
+        };
+        fb.fill_rect(
+            TAVERN_PRIMARY.x,
+            TAVERN_PRIMARY.y,
+            TAVERN_PRIMARY.width as i32,
+            TAVERN_PRIMARY.height as i32,
+            background,
+        );
+        fb.draw_rect(
+            TAVERN_PRIMARY.x,
+            TAVERN_PRIMARY.y,
+            TAVERN_PRIMARY.width as i32,
+            TAVERN_PRIMARY.height as i32,
+            border,
+        );
+        fb.draw_text_center(
+            &mut faces.data,
+            &label,
+            TAVERN_PRIMARY.x + TAVERN_PRIMARY.width as i32 / 2,
+            TAVERN_PRIMARY.y + 6,
+            10.0,
+            color,
+        );
+        if app.contract.active.is_some() {
+            let (hovered, active) = ui_state(app, crate::interface::TAVERN_SECONDARY_ACTION);
+            let label = if app.abandon_armed() {
+                format!(
+                    "{} : CONFIRMER L'ABANDON",
+                    app.controls.primary_label(SWITCH_SIDE)
+                )
+            } else {
+                format!("{} : ABANDONNER", app.controls.primary_label(SWITCH_SIDE))
+            };
+            let (background, border, color) = if active {
+                (GOLD, PAPER, INK)
+            } else if hovered {
+                (Pixel::rgb(62, 42, 38), PAPER, PAPER)
+            } else {
+                (Pixel::rgb(42, 28, 26), BORDEAUX, PAPER)
+            };
+            fb.fill_rect(
+                TAVERN_SECONDARY.x,
+                TAVERN_SECONDARY.y,
+                TAVERN_SECONDARY.width as i32,
+                TAVERN_SECONDARY.height as i32,
+                background,
+            );
+            fb.draw_rect(
+                TAVERN_SECONDARY.x,
+                TAVERN_SECONDARY.y,
+                TAVERN_SECONDARY.width as i32,
+                TAVERN_SECONDARY.height as i32,
+                border,
+            );
+            fb.draw_text_center(
+                &mut faces.data,
+                &label,
+                TAVERN_SECONDARY.x + TAVERN_SECONDARY.width as i32 / 2,
+                TAVERN_SECONDARY.y + 6,
+                10.0,
+                color,
+            );
+        }
     }
     fb.draw_text_left(
         &mut faces.data,
-        "Gauche/Droite : interlocuteur   |   Échap : sortir de la taverne",
+        "Gauche/Droite ou cliquez un nom : interlocuteur   |   Échap ou FERMER : sortir",
         238,
-        504,
+        506,
         9.5,
         MUTED,
     );
 }
 
-fn traffic_ships(fb: &mut View, app: &App, cx: i32, cy: i32) {
-    for ship in &app.traffic.ships {
+fn overlap_any(rect: Rect, occupied: &[Rect]) -> bool {
+    occupied.iter().any(|other| rect.intersects(*other))
+}
+
+fn traffic_ships(fb: &mut View, app: &App, cx: i32, cy: i32, occupied: &mut Vec<Rect>) {
+    let mut visible: Vec<(i32, i32, usize)> = Vec::new();
+    for (index, ship) in app.traffic.ships.iter().enumerate() {
         let x = ((ship.position[0] + SCALE / 2) / SCALE) as i32 - cx;
         let y = ((ship.position[1] + SCALE / 2) / SCALE) as i32 - cy;
         if x < -80 || x > fb.width() + 80 || y < -80 || y > fb.height() + 80 {
             continue;
         }
-        fb.draw_line(x - 12, y + 6, x + 10, y + 6, Pixel::rgb(8, 52, 68));
-        fb.draw_line(x - 8, y + 9, x + 7, y + 9, Pixel::rgb(8, 52, 68));
+        // Wake aligned with heading, behind the hull, only when under sail.
+        if ship.sails && ship.cargo > 0 {
+            let [dx, dy] = HEADINGS[usize::from(ship.heading)];
+            for side in [-1_i64, 1_i64] {
+                let sx = x - (dx * 12 / SCALE) as i32 + (-dy * 5 * side / SCALE) as i32;
+                let sy = y - (dy * 12 / SCALE) as i32 + (dx * 5 * side / SCALE) as i32;
+                let ex = x - (dx * 26 / SCALE) as i32 + (-dy * 10 * side / SCALE) as i32;
+                let ey = y - (dy * 26 / SCALE) as i32 + (dx * 10 * side / SCALE) as i32;
+                fb.draw_line(sx, sy, ex, ey, Pixel::rgb(56, 145, 151));
+                fb.draw_line(
+                    (sx + ex) / 2,
+                    (sy + ey) / 2,
+                    ex,
+                    ey,
+                    Pixel::rgb(26, 101, 119),
+                );
+            }
+        }
         let height_px = ((44.0 * fb.scale()).round() as u32).max(12);
         if let Some(sprite) = ship_sprite_for(ShipKind::Brig, ship.heading, ship.sails, height_px) {
             fb.draw_image_centered(x, y, sprite);
+        } else {
+            // Fallback silhouette keeps the NPC readable if the atlas is unavailable.
+            fb.fill_rect(x - 10, y - 4, 20, 8, WOOD);
+            fb.fill_rect(x - 6, y - 9, 12, 6, PAPER);
         }
-        let mut faces = typefaces();
-        let name_w = typography::width(&mut faces.data, ship.name, 10.0);
-        label_outlined(
-            &mut faces.data,
-            fb,
-            x - name_w / 2,
-            y - 34,
-            ship.name,
-            10.0,
-            PAPER,
-        );
+        occupied.push(Rect {
+            x: x - 24,
+            y: y - 24,
+            width: 48,
+            height: 48,
+        });
+        visible.push((x, y, index));
+    }
+
+    let mut faces = typefaces();
+    for (x, y, index) in visible {
+        let ship = &app.traffic.ships[index];
+        let name = ship.name;
         let cargo = ship.cargo_label();
-        let cargo_w = typography::width(&mut faces.data, &cargo, 8.5);
-        label_outlined(
-            &mut faces.data,
-            fb,
-            x - cargo_w / 2,
-            y - 23,
-            &cargo,
-            8.5,
-            GOLD,
-        );
+        let name_w = typography::width(&mut faces.data, name, 9.5);
+        let cargo_w = typography::width(&mut faces.data, &cargo, 8.0);
+        let block_w = name_w.max(cargo_w) + 6;
+        let candidates = [
+            (
+                true,
+                Rect {
+                    x: x - block_w / 2,
+                    y: y - 47,
+                    width: block_w as u32,
+                    height: 24,
+                },
+            ),
+            (
+                true,
+                Rect {
+                    x: x - block_w / 2,
+                    y: y + 24,
+                    width: block_w as u32,
+                    height: 24,
+                },
+            ),
+        ];
+        let mut chosen: Option<(bool, Rect)> = None;
+        for (both, rect) in candidates {
+            if rect.x < 2
+                || rect.y < 2
+                || rect.x + rect.width as i32 > fb.width() - 2
+                || rect.y + rect.height as i32 > fb.height() - 2
+            {
+                continue;
+            }
+            if !overlap_any(rect, occupied) {
+                chosen = Some((both, rect));
+                break;
+            }
+        }
+        if chosen.is_none() {
+            let name_rect = Rect {
+                x: x - name_w / 2 - 3,
+                y: y - 36,
+                width: (name_w + 6) as u32,
+                height: 12,
+            };
+            if name_rect.y >= 2
+                && name_rect.x >= 2
+                && name_rect.x + name_rect.width as i32 <= fb.width() - 2
+                && !overlap_any(name_rect, occupied)
+            {
+                chosen = Some((false, name_rect));
+            }
+        }
+        let Some((both, rect)) = chosen else {
+            continue;
+        };
+        occupied.push(rect);
+        if both {
+            let above = rect.y < y;
+            let name_y = if above { y - 46 } else { y + 24 };
+            label_outlined(
+                &mut faces.data,
+                fb,
+                x - name_w / 2,
+                name_y,
+                name,
+                9.5,
+                PAPER,
+            );
+            label_outlined(
+                &mut faces.data,
+                fb,
+                x - cargo_w / 2,
+                name_y + 11,
+                &cargo,
+                8.0,
+                GOLD,
+            );
+        } else {
+            label_outlined(
+                &mut faces.data,
+                fb,
+                x - name_w / 2,
+                rect.y,
+                name,
+                9.5,
+                PAPER,
+            );
+        }
     }
 }
 
@@ -1626,38 +2052,37 @@ fn hud(fb: &mut View, app: &App) {
     fb.fill_rect(0, y, fb.width(), HUD_HEIGHT as i32, INK);
     fb.draw_line(0, y, w - 1, y, GOLD);
     fb.draw_line(0, y + 2, w - 1, y + 2, WOOD);
-    let sections = [14, 145, 295, 470, 650];
-    for x in sections.iter().skip(1) {
-        fb.draw_line(*x - 14, y + 11, *x - 14, y + 49, Pixel::rgb(57, 76, 73));
+    for x in [120, 236, 352, 476, 640] {
+        fb.draw_line(x, y + 8, x, y + 38, Pixel::rgb(57, 76, 73));
     }
-    fb.draw_text_left(&mut faces.data, "CAP", 14, y + 8, 10.0, MUTED);
+    fb.draw_text_left(&mut faces.data, "CAP", 14, y + 5, 9.0, MUTED);
     fb.draw_text_left(
         &mut faces.data,
         HEADING_NAMES[usize::from(sim.heading)],
         14,
-        y + 22,
-        25.0,
-        PAPER,
-    );
-    fb.draw_text_left(&mut faces.data, "VITESSE / u/s", 145, y + 8, 10.0, MUTED);
-    fb.draw_text_left(
-        &mut faces.data,
-        &format!("{:.1}", sim.effective_speed as f32 / 100.0),
-        145,
-        y + 22,
-        25.0,
-        PAPER,
-    );
-    fb.draw_text_left(&mut faces.data, "VOILURE", 295, y + 8, 10.0, MUTED);
-    fb.draw_text_left(
-        &mut faces.data,
-        if sim.sails { "Hissée" } else { "Baissée" },
-        295,
-        y + 23,
+        y + 15,
         21.0,
         PAPER,
     );
-    fb.draw_text_left(&mut faces.data, "VENT VERS", 470, y + 8, 10.0, MUTED);
+    fb.draw_text_left(&mut faces.data, "VITESSE / u/s", 130, y + 5, 9.0, MUTED);
+    fb.draw_text_left(
+        &mut faces.data,
+        &format!("{:.1}", sim.effective_speed as f32 / 100.0),
+        130,
+        y + 15,
+        21.0,
+        PAPER,
+    );
+    fb.draw_text_left(&mut faces.data, "VOILURE", 246, y + 5, 9.0, MUTED);
+    fb.draw_text_left(
+        &mut faces.data,
+        if sim.sails { "Hissée" } else { "Baissée" },
+        246,
+        y + 16,
+        18.0,
+        PAPER,
+    );
+    fb.draw_text_left(&mut faces.data, "VENT VERS", 362, y + 5, 9.0, MUTED);
     fb.draw_text_left(
         &mut faces.data,
         &format!(
@@ -1665,17 +2090,17 @@ fn hud(fb: &mut View, app: &App) {
             HEADING_NAMES[usize::from(sim.wind.heading)],
             sim.wind.force
         ),
-        470,
-        y + 23,
-        21.0,
+        362,
+        y + 16,
+        18.0,
         PAPER,
     );
     for i in 0..3 {
         fb.fill_rect(
-            561 + i * 10,
-            y + 11,
-            6,
+            420 + i * 9,
+            y + 8,
             5,
+            4,
             if i < i32::from(sim.wind.force) {
                 GOLD
             } else {
@@ -1702,13 +2127,13 @@ fn hud(fb: &mut View, app: &App) {
         .enumerate()
         .max_by_key(|(_, h)| h[0] * delta[0] + h[1] * delta[1])
         .map_or(0, |(i, _)| i);
-    fb.draw_text_left(&mut faces.data, "PORT PROCHE", 650, y + 8, 10.0, MUTED);
+    fb.draw_text_left(&mut faces.data, "PORT PROCHE", 486, y + 4, 8.5, MUTED);
     fb.draw_text_left(
         &mut faces.title,
         PORTS[nearest].name,
-        650,
-        y + 20,
-        15.0,
+        486,
+        y + 14,
+        13.0,
         PAPER,
     );
     fb.draw_text_left(
@@ -1722,70 +2147,104 @@ fn hud(fb: &mut View, app: &App) {
             },
             dist.isqrt() / SCALE as u64
         ),
-        650,
-        y + 38,
-        12.0,
+        486,
+        y + 29,
+        9.5,
         GOLD,
     );
-    compass(fb, &mut faces.data, w - 43, y + 31, sim.wind.heading);
+    compass(fb, &mut faces.data, w - 43, y + 27, sim.wind.heading);
+
+    // Action buttons: every visible HUD control is also a pointer/touch target.
+    let docked = app.docked_port().is_some();
+    let buttons: [(Rect, gotoo_pixel_engine::ActionId, String, bool); 5] = [
+        (
+            MARKET_BUTTON,
+            crate::interface::WORLD_MARKET,
+            if docked {
+                format!("{} · MARCHÉ", app.controls.primary_label(INTERACT))
+            } else {
+                "MARCHÉ · À QUAI".to_owned()
+            },
+            docked,
+        ),
+        (
+            TAVERN_BUTTON,
+            crate::interface::WORLD_TAVERN,
+            if docked {
+                format!("{} · TAVERNE", app.controls.primary_label(TAVERN))
+            } else {
+                "TAVERNE · À QUAI".to_owned()
+            },
+            docked,
+        ),
+        (
+            CHART_BUTTON,
+            crate::interface::WORLD_CHART,
+            format!("{} · CARTE", app.controls.primary_label(CHART)),
+            true,
+        ),
+        (
+            JOURNAL_BUTTON,
+            crate::interface::WORLD_JOURNAL,
+            format!("{} · JOURNAL", app.controls.primary_label(JOURNAL)),
+            true,
+        ),
+        (
+            PAUSE_BUTTON,
+            crate::interface::WORLD_PAUSE,
+            format!("{} · PAUSE", app.controls.primary_label(PAUSE)),
+            true,
+        ),
+    ];
+    for (rect, action, label, enabled) in &buttons {
+        let (hovered, active) = ui_state(app, *action);
+        draw_ui_button(
+            fb,
+            &mut faces.data,
+            *rect,
+            label,
+            ButtonState {
+                hovered,
+                active,
+                enabled: *enabled,
+            },
+            9.5,
+        );
+    }
+
     let status = if app.chart_open {
-        "Carte - navigation suspendue".to_owned()
+        Some("Carte - navigation suspendue".to_owned())
     } else if app.paused {
-        format!(
+        Some(format!(
             "Pause - {} pour reprendre",
             app.controls.primary_label(PAUSE)
-        )
+        ))
     } else if app.awaiting_neutral() {
-        "Relâcher barre / voiles pour commander".to_owned()
+        Some("Relâcher barre / voiles pour commander".to_owned())
     } else if sim.blocked {
-        "Terre - tourner pour repartir".to_owned()
-    } else if let Some(i) = app.docked_port() {
-        if sim.arrival == Some(i) {
-            format!("Arrivée à {} - marché à quai", PORTS[i].name)
-        } else {
-            format!("{} - marché à quai", PORTS[i].name)
-        }
+        Some("Terre - tourner pour repartir".to_owned())
     } else {
-        format!("Dernier port : {}", PORTS[sim.last_port].name)
+        None
     };
-    if !app.paused
-        && !app.chart_open
-        && !app.awaiting_neutral()
-        && !sim.blocked
-        && app.docked_port().is_some()
-    {
-        fb.fill_rect(10, y + 50, 618, 23, GOLD);
-        fb.draw_text_left(
-            &mut faces.data,
-            &format!(
-                "{} : marché   |   {} : taverne",
-                app.controls.action_short_label(INTERACT),
-                app.controls.action_short_label(TAVERN)
-            ),
-            18,
-            y + 54,
-            14.0,
-            INK,
-        );
-    } else {
-        fb.draw_text_left(&mut faces.data, &status, 14, y + 54, 14.0, GOLD);
+    if let Some(status) = status {
+        fb.draw_text_left(&mut faces.data, &status, 600, y + 39, 8.0, GOLD);
     }
     fb.draw_text_left(
         &mut faces.data,
         &format!(
-            "OR {}   CALE {}/{}   JOUR {}",
+            "OR {}  CALE {}/{}  JOUR {}",
             app.economy.cash(),
             app.economy.used(),
             CAPACITY,
             app.economy.day()
         ),
-        650,
-        y + 54,
-        14.0,
+        600,
+        y + 52,
+        12.5,
         GOLD,
     );
     let command_line = format!(
-        "{} / {} barre  |  {} / {} voiles  |  {} marché  |  {} taverne  |  {} pause  |  {} carte  |  {} journal  |  {} son",
+        "{} / {} barre  {} / {} voiles  {} marché  {} taverne  {} pause  {} carte  {} journal  {} son  {} nouvelle partie",
         app.controls.primary_label(STEER_LEFT),
         app.controls.primary_label(STEER_RIGHT),
         app.controls.primary_label(SAILS_LOWER),
@@ -1795,22 +2254,16 @@ fn hud(fb: &mut View, app: &App) {
         app.controls.primary_label(PAUSE),
         app.controls.primary_label(CHART),
         app.controls.primary_label(JOURNAL),
-        app.controls.primary_label(SOUND)
+        app.controls.primary_label(SOUND),
+        app.controls.primary_label(RESET)
     );
-    fb.draw_text_left(&mut faces.data, &command_line, 14, y + 73, 10.5, PAPER);
-    fb.draw_text_left(
+    fb.draw_text_left(&mut faces.data, &command_line, 12, y + 75, 8.5, PAPER);
+    fb.draw_text_right(
         &mut faces.data,
-        &format!(
-            "Pad {} {} barre {} {} voiles {} pause",
-            app.controls.pad_label(STEER_LEFT),
-            app.controls.pad_label(STEER_RIGHT),
-            app.controls.pad_label(SAILS_LOWER),
-            app.controls.pad_label(SAILS_RAISE),
-            app.controls.pad_label(PAUSE)
-        ),
-        650,
-        y + 74,
-        8.5,
+        "Souris / tactile : boutons à l'écran",
+        w - 12,
+        y + 75,
+        8.0,
         MUTED,
     );
 }
@@ -1887,42 +2340,96 @@ fn build_chart_art(width: u32, height: u32) -> Image {
     for y in (0..height as i32).step_by(grid_y as usize) {
         fb.draw_line(0, y, width as i32 - 1, y, Pixel::rgb(204, 184, 142));
     }
+    let scale_x = (width / CHART_W).max(1) as i32;
+    let scale_y = (height / CHART_H).max(1) as i32;
+    let mut land = vec![false; (width * height) as usize];
     for yy in 0..height {
         for xx in 0..width {
-            if chart_land_at(xx, yy, width, height) {
-                let g = grain(
-                    (xx / (width / CHART_W).max(1)) as i32,
-                    (yy / (height / CHART_H).max(1)) as i32,
-                );
-                let color = if g % 11 < 2 {
+            land[(yy * width + xx) as usize] = chart_land_at(xx, yy, width, height);
+        }
+    }
+    let land_at = |xx: i32, yy: i32| -> bool {
+        xx >= 0
+            && yy >= 0
+            && xx < width as i32
+            && yy < height as i32
+            && land[(yy as u32 * width + xx as u32) as usize]
+    };
+    for yy in 0..height as i32 {
+        for xx in 0..width as i32 {
+            if land_at(xx, yy) {
+                let g = grain(xx / scale_x, yy / scale_y);
+                let color = if (xx + yy) % 11 == 0 {
+                    Pixel::rgb(188, 166, 112)
+                } else if g % 13 < 2 {
                     Pixel::rgb(190, 169, 116)
                 } else if g % 7 < 2 {
                     Pixel::rgb(214, 195, 147)
                 } else {
-                    Pixel::rgb(205, 185, 134)
+                    Pixel::rgb(207, 188, 138)
                 };
-                fb.draw(xx as i32, yy as i32, color);
+                fb.draw(xx, yy, color);
             }
         }
     }
-    for yy in 1..height - 1 {
-        for xx in 1..width - 1 {
-            let here = chart_land_at(xx, yy, width, height);
-            let edge = [(xx - 1, yy), (xx + 1, yy), (xx, yy - 1), (xx, yy + 1)]
-                .iter()
-                .any(|&(nx, ny)| chart_land_at(nx, ny, width, height) != here);
+    // Shallow-water stipple and a clear double coastline contour.
+    for yy in 0..height as i32 {
+        for xx in 0..width as i32 {
+            if land_at(xx, yy) {
+                continue;
+            }
+            let near = land_at(xx - 3 * scale_x, yy)
+                || land_at(xx + 3 * scale_x, yy)
+                || land_at(xx, yy - 3 * scale_y)
+                || land_at(xx, yy + 3 * scale_y)
+                || land_at(xx - 2 * scale_x, yy - 2 * scale_y)
+                || land_at(xx + 2 * scale_x, yy + 2 * scale_y);
+            if !near {
+                continue;
+            }
+            let very_near = land_at(xx - scale_x, yy)
+                || land_at(xx + scale_x, yy)
+                || land_at(xx, yy - scale_y)
+                || land_at(xx, yy + scale_y);
+            let g = grain(xx / 3, yy / 3);
+            if very_near {
+                fb.draw(xx, yy, Pixel::rgb(196, 208, 186));
+            } else if g % 5 < 3 {
+                fb.draw(xx, yy, Pixel::rgb(210, 211, 182));
+            }
+        }
+    }
+    for yy in 1..height as i32 - 1 {
+        for xx in 1..width as i32 - 1 {
+            let here = land_at(xx, yy);
+            let edge = land_at(xx - 1, yy) != here
+                || land_at(xx + 1, yy) != here
+                || land_at(xx, yy - 1) != here
+                || land_at(xx, yy + 1) != here;
             if edge {
-                fb.draw(xx as i32, yy as i32, SEPIA);
+                fb.draw(xx, yy, SEPIA);
             }
         }
     }
     {
         let mut view = View::nested(&mut fb, width as f32 / CHART_W as f32, [0, 0]);
-        let rose_x = 168 * width as i32 / CHART_W as i32;
-        let rose_y = height as i32 - 92 * height as i32 / CHART_H as i32;
-        compass_rose(&mut view, rose_x, rose_y, (34 * width / CHART_W).max(8));
+        let rose_x = 168;
+        let rose_y = CHART_H as i32 - 92;
+        compass_rose(&mut view, rose_x, rose_y, 34);
         view.fill_circle(cx, cy, 3, SEPIA);
         view.draw_circle(cx, cy, 8, SEPIA_LIGHT);
+        // Scale of leagues, kept outside the island silhouettes.
+        let bar_y = CHART_H as i32 - 26;
+        view.draw_line(40, bar_y, 140, bar_y, SEPIA);
+        for (index, x) in [40, 65, 90, 115, 140].iter().enumerate() {
+            view.draw_line(
+                *x,
+                bar_y - if index % 2 == 0 { 5 } else { 3 },
+                *x,
+                bar_y,
+                SEPIA,
+            );
+        }
     }
     Image::from_rgba8(width, height, fb.as_rgba8().to_vec()).expect("fixed chart image")
 }
@@ -1958,6 +2465,29 @@ fn chart(fb: &mut View, app: &App) {
     with_chart_art(phys_w, phys_h, |image| {
         fb.draw_image_logical(ox, oy, image);
     });
+    fb.draw_text_left(
+        &mut faces.data,
+        "0                 200 u",
+        ox + 40,
+        oy + (396 - 26 - 12),
+        8.0,
+        SEPIA,
+    );
+    for (x, y, label) in [
+        (500, 70, "12"),
+        (560, 250, "18"),
+        (70, 160, "9"),
+        (430, 350, "22"),
+    ] {
+        fb.draw_text_left(
+            &mut faces.data,
+            label,
+            ox + x * map_w / 633,
+            oy + y * map_h / 396,
+            8.0,
+            SEPIA_LIGHT,
+        );
+    }
     fb.draw_rect(ox - 2, oy - 2, map_w + 4, map_h + 4, GOLD);
     fb.draw_rect(ox - 1, oy - 1, map_w + 2, map_h + 2, SEPIA);
     fb.draw_text_left(
@@ -1968,9 +2498,15 @@ fn chart(fb: &mut View, app: &App) {
         18.0,
         GOLD,
     );
-    let right = "Carte / Pause";
-    let rw = typography::width(&mut faces.data, right, 12.0);
-    fb.draw_text_left(&mut faces.data, right, ox + map_w - rw, 13, 12.0, MUTED);
+    let (chart_hovered, chart_active) = ui_state(app, crate::interface::CHART_BACK_ACTION);
+    draw_ui_button(
+        fb,
+        &mut faces.data,
+        CHART_BACK,
+        "FERMER",
+        ButtonState::new(chart_hovered, chart_active),
+        11.0,
+    );
     fb.draw_text_left(
         &mut faces.story,
         "Mer des Trois Vents",
@@ -2133,6 +2669,8 @@ fn market_card(fb: &mut View, app: &App, port: usize, good: usize) {
     let e = &app.economy;
     let y = 86 + good as i32 * 94;
     let selected = app.market_good == good;
+    let hovered = app.pointer_hovered == Some(crate::interface::MARKET_GOOD_ACTIONS[good]);
+    let active = app.pointer_active == Some(crate::interface::MARKET_GOOD_ACTIONS[good]);
     let mut faces = typefaces();
     fb.fill_rect(26, y + 5, 360, 88, MARKET_SHADOW);
     fb.fill_rect(
@@ -2140,11 +2678,27 @@ fn market_card(fb: &mut View, app: &App, port: usize, good: usize) {
         y,
         360,
         88,
-        if selected { PARCHMENT } else { PARCHMENT_DARK },
+        if selected || hovered || active {
+            PARCHMENT
+        } else {
+            PARCHMENT_DARK
+        },
     );
-    fb.draw_rect(20, y, 360, 88, if selected { GOLD } else { SEPIA });
-    if selected {
-        fb.draw_rect(21, y + 1, 358, 86, GOLD);
+    fb.draw_rect(
+        20,
+        y,
+        360,
+        88,
+        if active {
+            PAPER
+        } else if selected || hovered {
+            GOLD
+        } else {
+            SEPIA
+        },
+    );
+    if selected || active {
+        fb.draw_rect(21, y + 1, 358, 86, if active { PAPER } else { GOLD });
     }
     fb.fill_rect(20, y, 5, 88, GOODS_COLOR[good]);
     if let Some(atlas) = goods_atlas() {
@@ -2257,6 +2811,45 @@ fn market_cargo(fb: &mut View, app: &App) {
     }
 }
 
+fn draw_market_small_button(
+    fb: &mut View,
+    font: &mut OutlineFont,
+    rect: Rect,
+    label: &str,
+    hovered: bool,
+    active: bool,
+) {
+    let (background, border, color) = if active {
+        (GOLD, PAPER, INK_DARK)
+    } else if hovered {
+        (PAPER, GOLD, INK_DARK)
+    } else {
+        (PARCHMENT_DARK, SEPIA, INK_DARK)
+    };
+    fb.fill_rect(
+        rect.x,
+        rect.y,
+        rect.width as i32,
+        rect.height as i32,
+        background,
+    );
+    fb.draw_rect(
+        rect.x,
+        rect.y,
+        rect.width as i32,
+        rect.height as i32,
+        border,
+    );
+    fb.draw_text_center(
+        font,
+        label,
+        rect.x + rect.width as i32 / 2,
+        rect.y + 4,
+        17.0,
+        color,
+    );
+}
+
 fn market_order(fb: &mut View, app: &App) {
     let e = &app.economy;
     let buying = app.market_side == Side::Buy;
@@ -2281,22 +2874,64 @@ fn market_order(fb: &mut View, app: &App) {
         10.0,
         SEPIA_LIGHT,
     );
-    for (x, name, active) in [(408, "Acheter", buying), (672, "Vendre", !buying)] {
-        let color = if active { ACTIVE_GREEN } else { PARCHMENT_DARK };
-        fb.fill_rect(x, 120, 250, 34, color);
-        fb.draw_rect(x, 120, 250, 34, SEPIA);
+    for (rect, name, is_buy, action) in [
+        (
+            MARKET_BUY_TAB,
+            "Acheter",
+            true,
+            crate::interface::MARKET_BUY_ACTION,
+        ),
+        (
+            MARKET_SELL_TAB,
+            "Vendre",
+            false,
+            crate::interface::MARKET_SELL_ACTION,
+        ),
+    ] {
+        let selected = buying == is_buy;
+        let hovered = app.pointer_hovered == Some(action);
+        let active = app.pointer_active == Some(action);
+        let background = if active && selected {
+            GOLD
+        } else if selected {
+            ACTIVE_GREEN
+        } else if hovered || active {
+            PAPER
+        } else {
+            PARCHMENT_DARK
+        };
+        let border = if hovered || active { GOLD } else { SEPIA };
+        let text_color = if selected {
+            if active { INK_DARK } else { PAPER }
+        } else {
+            SEPIA
+        };
+        fb.fill_rect(
+            rect.x,
+            rect.y,
+            rect.width as i32,
+            rect.height as i32,
+            background,
+        );
+        fb.draw_rect(
+            rect.x,
+            rect.y,
+            rect.width as i32,
+            rect.height as i32,
+            border,
+        );
         fb.draw_text_center(
             &mut faces.data,
             name,
-            x + 125,
-            128,
+            rect.x + rect.width as i32 / 2,
+            rect.y + 8,
             17.0,
-            if active { PAPER } else { SEPIA },
+            text_color,
         );
     }
     fb.draw_text_left(
         &mut faces.data,
-        "Quantité (gauche/droite, Maj x5)",
+        "Quantité (boutons, flèches ou Maj x5)",
         408,
         164,
         10.0,
@@ -2310,17 +2945,36 @@ fn market_order(fb: &mut View, app: &App) {
         10.0,
         SEPIA_LIGHT,
     );
-    fb.fill_rect(408, 180, 46, 34, PARCHMENT_DARK);
-    fb.fill_rect(565, 180, 46, 34, PARCHMENT_DARK);
-    fb.draw_rect(408, 180, 46, 34, SEPIA);
-    fb.draw_rect(565, 180, 46, 34, SEPIA);
-    fb.draw_text_center(&mut faces.data, "-", 431, 183, 25.0, INK_DARK);
-    fb.draw_text_center(&mut faces.data, "+", 588, 183, 25.0, INK_DARK);
+    let small_buttons = [
+        (MARKET_MINUS5, "-5", crate::interface::MARKET_MINUS5_ACTION),
+        (MARKET_MINUS, "-", crate::interface::MARKET_MINUS_ACTION),
+        (MARKET_PLUS, "+", crate::interface::MARKET_PLUS_ACTION),
+        (MARKET_PLUS5, "+5", crate::interface::MARKET_PLUS5_ACTION),
+    ];
+    for (rect, label, action) in small_buttons {
+        let hovered = app.pointer_hovered == Some(action);
+        let active = app.pointer_active == Some(action);
+        draw_market_small_button(fb, &mut faces.data, rect, label, hovered, active);
+    }
+    fb.fill_rect(
+        MARKET_QTY.x,
+        MARKET_QTY.y,
+        MARKET_QTY.width as i32,
+        MARKET_QTY.height as i32,
+        PARCHMENT,
+    );
+    fb.draw_rect(
+        MARKET_QTY.x,
+        MARKET_QTY.y,
+        MARKET_QTY.width as i32,
+        MARKET_QTY.height as i32,
+        SEPIA,
+    );
     fb.draw_text_center(
         &mut faces.data,
         &app.market_quantity.to_string(),
-        510,
-        184,
+        MARKET_QTY.x + MARKET_QTY.width as i32 / 2,
+        MARKET_QTY.y + 4,
         25.0,
         INK_DARK,
     );
@@ -2359,19 +3013,37 @@ fn market_order(fb: &mut View, app: &App) {
         }
     }
     let ready = quote.is_ok();
+    let hovered = app.pointer_hovered == Some(crate::interface::MARKET_CONFIRM_ACTION);
+    let active = app.pointer_active == Some(crate::interface::MARKET_CONFIRM_ACTION);
     fb.fill_rect(
-        408,
-        252,
-        516,
-        34,
-        if ready { ACTIVE_GREEN } else { PARCHMENT_DARK },
+        MARKET_CONFIRM.x,
+        MARKET_CONFIRM.y,
+        MARKET_CONFIRM.width as i32,
+        MARKET_CONFIRM.height as i32,
+        if !ready {
+            PARCHMENT_DARK
+        } else if active {
+            GOLD
+        } else if hovered {
+            Pixel::rgb(88, 156, 122)
+        } else {
+            ACTIVE_GREEN
+        },
     );
     fb.draw_rect(
-        408,
-        252,
-        516,
-        34,
-        if ready { ACTIVE_GREEN } else { SEPIA_LIGHT },
+        MARKET_CONFIRM.x,
+        MARKET_CONFIRM.y,
+        MARKET_CONFIRM.width as i32,
+        MARKET_CONFIRM.height as i32,
+        if ready {
+            if hovered || active {
+                PAPER
+            } else {
+                ACTIVE_GREEN
+            }
+        } else {
+            SEPIA_LIGHT
+        },
     );
     let action = if !ready {
         "Transaction indisponible".to_owned()
@@ -2383,10 +3055,16 @@ fn market_order(fb: &mut View, app: &App) {
     fb.draw_text_center(
         &mut faces.data,
         &action,
-        666,
-        262,
+        MARKET_CONFIRM.x + MARKET_CONFIRM.width as i32 / 2,
+        MARKET_CONFIRM.y + 10,
         15.0,
-        if ready { PAPER } else { SEPIA_LIGHT },
+        if !ready {
+            SEPIA_LIGHT
+        } else if active {
+            INK_DARK
+        } else {
+            PAPER
+        },
     );
     if !app.market_feedback.is_empty() {
         fb.draw_text_left(
@@ -2536,6 +3214,16 @@ fn market(fb: &mut View, app: &App, port: usize) {
             11.0,
             PAPER,
         );
+        let hovered = app.pointer_hovered == Some(crate::interface::MARKET_BACK_ACTION);
+        let active = app.pointer_active == Some(crate::interface::MARKET_BACK_ACTION);
+        draw_ui_button(
+            fb,
+            &mut faces.data,
+            MARKET_BACK,
+            "FERMER",
+            ButtonState::new(hovered, active),
+            11.0,
+        );
     }
     for good in 0..GOODS.len() {
         market_card(fb, app, port, good);
@@ -2546,14 +3234,14 @@ fn market(fb: &mut View, app: &App, port: usize) {
     {
         let mut faces = typefaces();
         let line1 = format!(
-            "{} / {} : choisir   |   {} / {} : quantité (Maj x5)   |   {} : achat / vente",
+            "{} / {} : choisir   |   {} / {} : quantité (Maj x5)   |   {} : achat / vente   |   Souris / tactile : cartes et boutons",
             app.controls.primary_label(SAILS_RAISE),
             app.controls.primary_label(SAILS_LOWER),
             app.controls.primary_label(STEER_LEFT),
             app.controls.primary_label(STEER_RIGHT),
             app.controls.primary_label(SWITCH_SIDE),
         );
-        fb.draw_text_left(&mut faces.data, &line1, 20, 493, 11.0, PAPER);
+        fb.draw_text_left(&mut faces.data, &line1, 20, 493, 10.0, PAPER);
         let line2 = format!(
             "{} : confirmer   |   {} : quitter le marché   |   {} : nouvelle partie",
             app.controls.primary_label(INTERACT),
@@ -2596,13 +3284,35 @@ fn journal(fb: &mut View, app: &App) {
         17.0,
         SEPIA,
     );
-    fb.draw_text_right(
+    let (journal_hovered, journal_active) = ui_state(app, crate::interface::JOURNAL_BACK_ACTION);
+    let (journal_bg, journal_border, journal_text) = if journal_active {
+        (LEATHER, GOLD, PAPER)
+    } else if journal_hovered {
+        (Pixel::rgb(108, 72, 48), PAPER, PAPER)
+    } else {
+        (WOOD, GOLD, PAPER)
+    };
+    fb.fill_rect(
+        JOURNAL_BACK.x,
+        JOURNAL_BACK.y,
+        JOURNAL_BACK.width as i32,
+        JOURNAL_BACK.height as i32,
+        journal_bg,
+    );
+    fb.draw_rect(
+        JOURNAL_BACK.x,
+        JOURNAL_BACK.y,
+        JOURNAL_BACK.width as i32,
+        JOURNAL_BACK.height as i32,
+        journal_border,
+    );
+    fb.draw_text_center(
         &mut faces.data,
-        "H / North / Échap : fermer",
-        902,
-        36,
-        10.5,
-        SEPIA_LIGHT,
+        "FERMER",
+        JOURNAL_BACK.x + JOURNAL_BACK.width as i32 / 2,
+        JOURNAL_BACK.y + 10,
+        11.0,
+        journal_text,
     );
     fb.draw_line(88, 102, 902, 102, SEPIA_LIGHT);
 
@@ -2790,15 +3500,35 @@ fn intro(fb: &mut View, app: &App) {
         11.0,
         SEPIA_LIGHT,
     );
-    fb.fill_rect(x + 36, y + 246, w - 72, 38, GOLD);
-    fb.draw_rect(x + 36, y + 246, w - 72, 38, SEPIA);
+    let (intro_hovered, intro_active) = ui_state(app, crate::interface::INTRO_START_ACTION);
+    let (intro_bg, intro_border, intro_text) = if intro_active {
+        (Pixel::rgb(248, 235, 198), INK_DARK, INK_DARK)
+    } else if intro_hovered {
+        (Pixel::rgb(231, 194, 118), SEPIA, INK_DARK)
+    } else {
+        (GOLD, SEPIA, INK_DARK)
+    };
+    fb.fill_rect(
+        INTRO_START.x,
+        INTRO_START.y,
+        INTRO_START.width as i32,
+        INTRO_START.height as i32,
+        intro_bg,
+    );
+    fb.draw_rect(
+        INTRO_START.x,
+        INTRO_START.y,
+        INTRO_START.width as i32,
+        INTRO_START.height as i32,
+        intro_border,
+    );
     fb.draw_text_center(
         &mut faces.data,
-        "Entrée / South : prendre la barre",
-        x + w / 2,
-        y + 254,
-        18.0,
-        INK_DARK,
+        "Entrée / Sud / clic : prendre la barre",
+        INTRO_START.x + INTRO_START.width as i32 / 2,
+        INTRO_START.y + 8,
+        17.0,
+        intro_text,
     );
     if let Some(port) = app.docked_port() {
         fb.draw_text_left(
@@ -2831,10 +3561,10 @@ fn intro(fb: &mut View, app: &App) {
         PAPER,
     );
     fb.draw_text_left(&mut faces.data,
-        "Clavier : flèches, Entrée, Tab, H, M, S, Échap, R - Manette : D-pad, Sud, Nord, Ouest, Start.",
+        "Clavier : flèches, Entrée, E, Tab, H, M, S, Échap, R - Manette : D-pad, Sud, Start - Souris / tactile : boutons à l'écran.",
         20,
         hud_y + 68,
-        10.0,
+        9.5,
         MUTED,
     );
 }
@@ -2943,7 +3673,66 @@ fn world_view(fb: &mut View, app: &App) {
     sea_sites(fb, app, cx, cy, sea_h);
     ports(fb, cx, cy, sea_h, app.sim.ticks);
     wake(fb, app, cx, cy);
-    traffic_ships(fb, app, cx, cy);
+    let player_x = ((app.sim.position[0] + SCALE / 2) / SCALE) as i32 - cx;
+    let player_y = ((app.sim.position[1] + SCALE / 2) / SCALE) as i32 - cy;
+    let you_y = if player_y < 38 {
+        player_y + 24
+    } else {
+        player_y - 34
+    };
+    let you_rect = Rect {
+        x: player_x - 24,
+        y: you_y,
+        width: 48,
+        height: 14,
+    };
+    let mut occupied: Vec<Rect> = vec![you_rect];
+    if app.docked_port().is_some() && !app.port_panel_hidden {
+        occupied.push(PORT_PANEL);
+    }
+    occupied.push(Rect {
+        x: 12,
+        y: 8,
+        width: 420,
+        height: 62,
+    });
+    if app.notice.is_some() {
+        occupied.push(Rect {
+            x: fb.width() - 502,
+            y: 8,
+            width: 490,
+            height: 62,
+        });
+    }
+    for port in PORTS {
+        let px = port.position[0] as i32 - cx;
+        let py = port.position[1] as i32 - cy;
+        occupied.push(Rect {
+            x: px - 92,
+            y: py + 16,
+            width: 184,
+            height: 42,
+        });
+    }
+    traffic_ships(fb, app, cx, cy, &mut occupied);
+    {
+        let mut faces = typefaces();
+        fb.fill_rect(
+            you_rect.x,
+            you_rect.y,
+            you_rect.width as i32,
+            you_rect.height as i32,
+            INK,
+        );
+        fb.draw_rect(
+            you_rect.x,
+            you_rect.y,
+            you_rect.width as i32,
+            you_rect.height as i32,
+            GOLD,
+        );
+        fb.draw_text_center(&mut faces.data, "VOUS", player_x, you_y + 1, 8.0, GOLD);
+    }
     {
         let mut faces = typefaces();
         let card_visible = app.docked_port().is_some();

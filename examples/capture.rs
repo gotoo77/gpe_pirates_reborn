@@ -1,8 +1,9 @@
 //! Reproducible CPU framebuffer captures; PPM avoids a new dependency.
-use gotoo_pixel_engine::{Framebuffer, Pixel};
+use gotoo_pixel_engine::{Framebuffer, Input, Pixel};
 use gpe_pirates_reborn::{
     app::{App, Controls},
     draw,
+    interface::TouchMode,
     menu::MenuPage,
     navigation::{HEIGHT, PORTS, SCALE, SEA_SITES, WIDTH},
 };
@@ -523,6 +524,13 @@ fn main() -> io::Result<()> {
     living.journal_open = true;
     living.render(&mut hd);
     save(dir, "go4-journal-contract-1080", &hd)?;
+    // Pointer/touch helm overlay in landscape (GPE TouchControls visible).
+    let mut touch = App::with_living_world();
+    touch.touch_mode = TouchMode::Visible;
+    let _ = touch.read_controls_for_size(&Input::default(), (1920, 1080));
+    let mut touch_fb = Framebuffer::new(1920, 1080);
+    touch.render(&mut touch_fb);
+    save(dir, "hd-touch-1080", &touch_fb)?;
     println!("CPU captures: {}", dir.display());
     Ok(())
 }

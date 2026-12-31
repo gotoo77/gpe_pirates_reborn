@@ -332,6 +332,39 @@ impl GameControls {
         self.menu_map.update(input);
     }
 
+    /// Folds GPE touch controls and the mouse-only virtual control into the
+    /// same ControlMap as keyboard and gamepad. `touch` must already be
+    /// configured for the current host framebuffer size.
+    pub fn update_with_virtual(
+        &mut self,
+        input: &Input,
+        touch: Option<&mut gotoo_pixel_engine::ui::TouchControls>,
+        mouse_action: Option<ActionId>,
+    ) -> Vec<ActionId> {
+        self.map.clear_virtual();
+        let mut held = Vec::new();
+        if let Some(touch) = touch {
+            let update = touch.update(input, &mut self.map);
+            held.extend_from_slice(update.held_actions());
+        }
+        if let Some(action) = mouse_action {
+            self.map.set_virtual(action, true);
+            if !held.contains(&action) {
+                held.push(action);
+            }
+        }
+        self.map.update(input);
+        self.menu_map.update(input);
+        held
+    }
+
+    /// Drops any touch ownership and virtual holds when leaving or entering a
+    /// modal, so no helm action survives a view change.
+    pub fn reset_touch(&mut self, touch: &mut gotoo_pixel_engine::ui::TouchControls) {
+        self.map.clear_virtual();
+        touch.reset(&mut self.map);
+    }
+
     pub fn action(&self, id: ActionId) -> gotoo_pixel_engine::ButtonState {
         self.map.action(id)
     }
