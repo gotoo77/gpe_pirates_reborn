@@ -68,6 +68,17 @@ pub fn typefaces() -> MutexGuard<'static, Typefaces> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+pub fn draw_block(
+    font: &mut OutlineFont,
+    fb: &mut Framebuffer,
+    text: &str,
+    rect: Rect,
+    px: f32,
+    color: Pixel,
+) -> Size {
+    font.draw(fb, text, px, rect, color)
+}
+
 pub fn width(font: &mut OutlineFont, text: &str, px: f32) -> i32 {
     font.measure(
         text,

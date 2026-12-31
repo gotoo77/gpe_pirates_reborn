@@ -10,6 +10,7 @@ pub const STEER_RIGHT: ActionId = ActionId::new("pirates.steer.right");
 pub const SAILS_RAISE: ActionId = ActionId::new("pirates.sails.raise");
 pub const SAILS_LOWER: ActionId = ActionId::new("pirates.sails.lower");
 pub const INTERACT: ActionId = ActionId::new("pirates.interact");
+pub const TAVERN: ActionId = ActionId::new("pirates.tavern");
 pub const SWITCH_SIDE: ActionId = ActionId::new("pirates.market.side");
 pub const JOURNAL: ActionId = ActionId::new("pirates.journal");
 pub const CHART: ActionId = ActionId::new("pirates.chart");
@@ -35,7 +36,7 @@ pub struct ActionSpec {
     pub pad: GamepadButton,
 }
 
-pub const ACTION_SPECS: [ActionSpec; 11] = [
+pub const ACTION_SPECS: [ActionSpec; 12] = [
     ActionSpec {
         id: STEER_LEFT,
         label: "BARRE À GAUCHE",
@@ -65,6 +66,12 @@ pub const ACTION_SPECS: [ActionSpec; 11] = [
         label: "OUVRIR / CONFIRMER",
         key: Key::Enter,
         pad: GamepadButton::South,
+    },
+    ActionSpec {
+        id: TAVERN,
+        label: "ENTRER À LA TAVERNE",
+        key: Key::E,
+        pad: GamepadButton::RightTrigger,
     },
     ActionSpec {
         id: SWITCH_SIDE,
@@ -374,6 +381,13 @@ impl GameControls {
             return "?".to_owned();
         };
         self.binding_text(index, KEYBOARD_SLOT)
+    }
+
+    pub fn pad_label(&self, id: ActionId) -> String {
+        let Some(index) = action_index(id) else {
+            return "?".to_owned();
+        };
+        self.binding_text(index, GAMEPAD_SLOT)
     }
 
     pub fn row_label(&self, action_index: usize) -> String {

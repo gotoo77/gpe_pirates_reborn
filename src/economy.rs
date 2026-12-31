@@ -218,6 +218,75 @@ impl Economy {
         })
     }
 
+    /// Autonomous merchant ship loading a lot from a port.
+    /// Separate from the player's cash and hold; never creates a unit.
+    pub fn npc_load(&mut self, port: usize, good: usize, quantity: u8) -> Result<(), TradeError> {
+        if quantity == 0 || quantity > STOCK_LIMIT {
+            return Err(TradeError::Invalid);
+        }
+        let revision = self.revision.checked_add(1).ok_or(TradeError::Overflow)?;
+        let stock = self
+            .stocks
+            .get_mut(port)
+            .and_then(|row| row.get_mut(good))
+            .ok_or(TradeError::Invalid)?;
+        if *stock < quantity {
+            return Err(TradeError::Stock);
+        }
+        *stock -= quantity;
+        self.revision = revision;
+        Ok(())
+    }
+
+    /// Autonomous merchant ship unloading its lot into a port. Refuses atomically
+    /// when the port stock is full, so the NPC keeps its cargo intact.
+    pub fn npc_unload(&mut self, port: usize, good: usize, quantity: u8) -> Result<(), TradeError> {
+        if quantity == 0 || quantity > STOCK_LIMIT {
+            return Err(TradeError::Invalid);
+        }
+        let revision = self.revision.checked_add(1).ok_or(TradeError::Overflow)?;
+        let stock = self
+            .stocks
+            .get_mut(port)
+            .and_then(|row| row.get_mut(good))
+            .ok_or(TradeError::Invalid)?;
+        if quantity > STOCK_LIMIT - *stock {
+            return Err(TradeError::Stock);
+        }
+        *stock += quantity;
+        self.revision = revision;
+        Ok(())
+    }
+
+    /// Atomic contract delivery: removes the player's lot, deposits it at the
+    /// destination port and credits the fixed reward exactly once.
+    pub fn deliver_contract(
+        &mut self,
+        port: usize,
+        good: usize,
+        quantity: u8,
+        reward: u64,
+    ) -> Result<(), TradeError> {
+        if quantity == 0 || quantity > CAPACITY {
+            return Err(TradeError::Invalid);
+        }
+        let stock = self.stock(port, good).ok_or(TradeError::Invalid)?;
+        if quantity > self.cargo[good] {
+            return Err(TradeError::Cargo);
+        }
+        if quantity > STOCK_LIMIT - stock {
+            return Err(TradeError::Stock);
+        }
+        let cash = self.cash.checked_add(reward).ok_or(TradeError::Overflow)?;
+        let revision = self.revision.checked_add(1).ok_or(TradeError::Overflow)?;
+        self.stocks[port][good] += quantity;
+        self.cargo[good] -= quantity;
+        self.cash = cash;
+        self.revision = revision;
+        self.observe(port);
+        Ok(())
+    }
+
     /// Quotes are single-use and bound to the economic state. The adapter
     /// additionally checks actual docking before calling this method.
     pub fn execute(&mut self, quote: Quote) -> Result<(), TradeError> {
@@ -335,5 +404,78 @@ mod tests {
         assert_eq!(e.observation(1), None);
         e.observe(1);
         assert_eq!(e.observation(1).unwrap().day, 1);
+    }
+
+    #[test]
+    fn npc_transfers_are_bounded_and_conserve_every_unit() {
+        let mut e = Economy::default();
+        let before_total: i32 = (0..3)
+            .flat_map(|port| (0..3).map(move |good| (port, good)))
+            .map(|(port, good)| i32::from(e.stock(port, good).unwrap()))
+            .sum();
+        let cash = e.cash();
+        let cargo = e.cargo();
+        e.npc_load(1, 1, 4).unwrap();
+        assert_eq!(e.stock(1, 1), Some(28));
+        e.npc_unload(0, 1, 4).unwrap();
+        assert_eq!(e.stock(0, 1), Some(12));
+        let after_total: i32 = (0..3)
+            .flat_map(|port| (0..3).map(move |good| (port, good)))
+            .map(|(port, good)| i32::from(e.stock(port, good).unwrap()))
+            .sum();
+        assert_eq!(after_total, before_total);
+        assert_eq!(e.cash(), cash);
+        assert_eq!(e.cargo(), cargo);
+        assert_eq!(e.npc_load(1, 1, 0), Err(TradeError::Invalid));
+        assert_eq!(e.npc_load(1, 1, 41), Err(TradeError::Invalid));
+        assert_eq!(e.npc_load(1, 1, 29), Err(TradeError::Stock));
+        assert_eq!(e.stock(1, 1), Some(28));
+        assert_eq!(e.npc_unload(0, 1, 41), Err(TradeError::Invalid));
+        assert_eq!(e.stock(0, 1), Some(12));
+    }
+
+    #[test]
+    fn npc_unload_refuses_a_full_port_without_mutation() {
+        let mut e = Economy::default();
+        e.npc_unload(2, 0, 40).unwrap();
+        assert_eq!(e.stock(2, 0), Some(40));
+        let snapshot = e.clone();
+        assert_eq!(e.npc_unload(2, 0, 1), Err(TradeError::Stock));
+        assert_eq!(e, snapshot);
+        assert_eq!(e.npc_unload(0, 0, 9), Err(TradeError::Stock));
+        assert_eq!(e.stock(0, 0), Some(32));
+    }
+
+    #[test]
+    fn contract_delivery_is_atomic_and_credits_the_reward_once() {
+        let mut e = Economy::default();
+        let buy = e.quote(0, 0, Side::Buy, 8).unwrap();
+        e.execute(buy).unwrap();
+        let cash = e.cash();
+        let stock = e.stock(1, 0).unwrap();
+        assert_eq!(e.deliver_contract(1, 0, 8, 120), Ok(()));
+        assert_eq!(e.cash(), cash + 120);
+        assert_eq!(e.cargo(), [0, 0, 0]);
+        assert_eq!(e.stock(1, 0), Some(stock + 8));
+        let snapshot = e.clone();
+        assert_eq!(e.deliver_contract(1, 0, 8, 120), Err(TradeError::Cargo));
+        assert_eq!(e, snapshot);
+    }
+
+    #[test]
+    fn contract_delivery_refuses_wrong_conditions_without_loss() {
+        let mut e = Economy::default();
+        let buy = e.quote(0, 0, Side::Buy, 8).unwrap();
+        e.execute(buy).unwrap();
+        let snapshot = e.clone();
+        assert_eq!(e.deliver_contract(1, 0, 9, 120), Err(TradeError::Cargo));
+        assert_eq!(e, snapshot);
+        assert_eq!(e.deliver_contract(1, 1, 8, 120), Err(TradeError::Cargo));
+        assert_eq!(e, snapshot);
+        e.npc_unload(1, 0, 28).unwrap();
+        let full = e.clone();
+        assert_eq!(e.deliver_contract(1, 0, 8, 120), Err(TradeError::Stock));
+        assert_eq!(e, full);
+        assert_eq!(e.cargo(), [8, 0, 0]);
     }
 }

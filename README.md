@@ -6,6 +6,22 @@ Carte, graphismes, textes et données seront originaux. Aucun code ou asset prop
 
 ## Statut
 
+**Pirates Reborn — L'Archipel vivant**, sur `exp/pirates-dev-autonome-04`, dérivé de `exp/pirates-dev-autonome-03` (`a94bdc698335a8867c858bea1b53f204fd237ec2`). Le monde maritime vit désormais sans le joueur : **3 navires marchands autonomes** (La Belle-Brise, L'Étoile d'Anse, Le Vent de Phare) suivent des routes en points de passage vérifiées contre les terres, chargent et déchargent de vrais lots dans les stocks des ports, font réagir les prix et alimentent les rumeurs. À quai, la **taverne** (**E** / gâchette droite) permet de rencontrer Basile l'aubergiste, le marchand local, **Mara** la capitaine marchande et Elias le marin cartographe, avec des dialogues fondés sur les événements réellement enregistrés par la simulation. Mara propose un **contrat de livraison** facultatif : livrer 8 unités d'une marchandise à un autre port contre une prime fixe, en achetant le lot au marché normal. Les règles du commerce joueur, de navigation, de collision et le pin GPE `9ea92c068795f4e924b4cb9dd50cbb9ff13d3ef5` sont inchangés ; P2.0 reste gelé. Détails, captures, tests, mesures et limites : [L'Archipel vivant](docs/p7-archipel-vivant.md) et [provenance des assets](ASSETS.md).
+
+### Lancer le candidat « L'Archipel vivant »
+
+```bash
+cd /home/gduval/dev/pirates-dev-autonome-04 && cargo run --locked --release --bin pirates-reborn
+```
+
+Commandes ajoutées : à quai, **E** (manette : gâchette droite) entre à la taverne ; dans la taverne, **Gauche/Droite** change d'interlocuteur, **Entrée/Sud** accepte le contrat ou remet la cargaison à Mara, **Tab/Nord** arme puis confirme l'abandon d'un contrat, **Échap/Start** sort. En jeu : **Entrée** marché, **Échap** pause, **H** journal, **M** carte, **S** son, **R** nouvelle partie. Résolution : `PIRATES_RESOLUTION=720p|1080p|1440p`, défaut 1080p.
+
+### Captures « L'Archipel vivant »
+
+![Taverne de Port-Brise - Basile](docs/screenshots/go4-tavern-basile-1080.png)
+
+[Taverne - marchand local](docs/screenshots/go4-tavern-local-1080.png) · [Mara - offre de contrat](docs/screenshots/go4-tavern-mara-offer-1080.png) · [Mara - contrat actif](docs/screenshots/go4-tavern-mara-active-1080.png) · [Mara - cargaison prête](docs/screenshots/go4-tavern-delivery-1080.png) · [Mara - contrat livré](docs/screenshots/go4-tavern-delivered-1080.png) · [Trafic en mer](docs/screenshots/go4-traffic-sea-1080.png) · [Port-Brise vivant](docs/screenshots/go4-living-port-brise-1080.png) · [HUD après livraison](docs/screenshots/go4-contract-delivered-1080.png) · [Journal - contrat](docs/screenshots/go4-journal-contract-1080.png)
+
 **Pirates Reborn HD - rendu natif 1080p/1440p, pack artistique HD et identité maritime**, sur `exp/pirates-dev-autonome-03`, dérivé de `exp/pirates-gpe-baseline-01` (`82534b976d7c66bd9edca47fbdbc0e748883481c`). Le framebuffer par défaut est désormais **1920 × 1080** (fenêtre 1920 × 1080, plus de 960 × 540 agrandi), avec résolutions logiques 720p / 1080p / 1440p dans `Options → Affichage`, `PIRATES_RESOLUTION=720p|1080p|1440p` au lancement, plein écran natif GPE `F11` / `Alt+Entrée` et fenêtre redimensionnable. Le pack artistique HD fourni est intégré : illustrations Port-Brise / Port-Phare / Port-Anse à l'accueil à quai, sprites de navire du `ships-atlas` (16 caps, voiles hautes/basses), icônes de marchandises du `goods-atlas`, décors du `world-atlas`. La typographie OFL (Cinzel, EB Garamond, Lato) est rendue par `OutlineFont` de GPE sur les menus, le HUD, le marché, le journal et la carte. Les menus GPE, commandes réassignables, réglages audio et préférences sont conservés. Détails, captures, tests, mesures et limites : [Pirates Reborn HD](docs/p6-hd.md) et [provenance des assets](ASSETS.md).
 
 ### Lancer le candidat HD
@@ -107,6 +123,8 @@ Le [rapport P1.1](docs/p11-validation.md) présente les captures, les performanc
 - [P4 - Immersion](docs/p4-immersion.md) : son, art, captures avant/après, mesures et limites.
 - [Assets et provenance](ASSETS.md) : origine des ambiances, de l'illustration, des polices OFL et des effets sonores.
 - [GPE Baseline](docs/p5-gpe-baseline.md) : menus, commandes réassignables, audio, typographie, tests, avant/après et delta GPE proposé.
+- [HD](docs/p6-hd.md) : rendu natif 1080p/1440p, typographie OFL et pack artistique HD.
+- [L'Archipel vivant](docs/p7-archipel-vivant.md) : trafic marchand autonome, économie connectée, taverne et contrats de livraison.
 
 ## Jouer en natif
 

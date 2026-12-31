@@ -1,4 +1,5 @@
 pub mod app;
+pub mod contract;
 pub mod controls;
 pub mod display;
 pub mod draw;
@@ -7,6 +8,8 @@ pub mod menu;
 pub mod navigation;
 pub mod preferences;
 pub mod sound;
+pub mod tavern;
+pub mod traffic;
 pub mod typography;
 use gotoo_pixel_engine::{EngineConfig, EngineError, Frame, Game, GameResult, run};
 

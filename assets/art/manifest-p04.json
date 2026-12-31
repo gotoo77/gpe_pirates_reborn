@@ -1,0 +1,24 @@
+[
+  {
+    "path": "assets/art/tavern.png",
+    "bytes": 2616571,
+    "sha256": "f9bbffe7f9c4539d25bb040bc20c3487f0272d825e2c1a964ff9a4a88360c4d7",
+    "width": 1672,
+    "height": 941,
+    "mode": "RGB",
+    "provenance": "Original image generation for Pirates Reborn, 2026-12-31"
+  },
+  {
+    "path": "assets/art/portraits-atlas.png",
+    "bytes": 2848260,
+    "sha256": "f6aa03a01aa2d9b9132ce2bde5a54da75712bfc303eeb996682481061e7228ed",
+    "width": 1536,
+    "height": 1024,
+    "mode": "RGBA",
+    "provenance": "Original image generation for Pirates Reborn, 2026-12-31",
+    "alpha_extrema": [
+      0,
+      254
+    ]
+  }
+]

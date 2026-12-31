@@ -3,13 +3,14 @@ use crate::{
     app::{App, FirstVoyage, Lore, NOTICE_MS},
     controls::{
         CHART, INTERACT, JOURNAL, PAUSE, RESET, SAILS_LOWER, SAILS_RAISE, SOUND, STEER_LEFT,
-        STEER_RIGHT, SWITCH_SIDE,
+        STEER_RIGHT, SWITCH_SIDE, TAVERN,
     },
     economy::{CAPACITY, GOODS, Side},
     navigation::{
         HEADING_NAMES, HEADINGS, HUD_HEIGHT, ISLANDS, PORTS, SCALE, SEA_SITES, SeaSiteKind, WORLD,
         camera_for, land_contains,
     },
+    tavern::{self, CHARACTER_COUNT, MARA},
     typography::{self, typefaces},
 };
 use gotoo_pixel_engine::{
@@ -40,7 +41,7 @@ const BORDEAUX: Pixel = Pixel::rgb(119, 60, 55);
 /// A logical 960 x 540 pen over a framebuffer of any 16:9 resolution.
 /// Coordinates, line thickness, sprites and outline text are all drawn at the
 /// physical resolution of the framebuffer instead of magnifying a 960 x 540 image.
-type ShipSpriteCache = Mutex<HashMap<(u32, u8, bool), &'static Image>>;
+type ShipSpriteCache = Mutex<HashMap<(u32, u8, bool, u8), &'static Image>>;
 type PortArtCache = Mutex<HashMap<(usize, u32, u32), Image>>;
 
 struct View<'a> {
@@ -337,6 +338,32 @@ const WORLD_CELLS: [ImageRegion; 6] = [
 const SHIP_ATLAS_BYTES: &[u8] = include_bytes!("../assets/art/ships-atlas.png");
 const SLOOP_HIGH: ImageRegion = ImageRegion::new(210, 8, 290, 542);
 const SLOOP_LOW: ImageRegion = ImageRegion::new(770, 8, 260, 542);
+const BRIG_HIGH: ImageRegion = ImageRegion::new(185, 550, 340, 704);
+const BRIG_LOW: ImageRegion = ImageRegion::new(744, 550, 316, 704);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShipKind {
+    Sloop,
+    Brig,
+}
+
+impl ShipKind {
+    const fn index(self) -> u8 {
+        match self {
+            Self::Sloop => 0,
+            Self::Brig => 1,
+        }
+    }
+
+    const fn cell(self, sails: bool) -> ImageRegion {
+        match (self, sails) {
+            (Self::Sloop, true) => SLOOP_HIGH,
+            (Self::Sloop, false) => SLOOP_LOW,
+            (Self::Brig, true) => BRIG_HIGH,
+            (Self::Brig, false) => BRIG_LOW,
+        }
+    }
+}
 
 fn goods_atlas() -> Option<&'static Image> {
     static ATLAS: OnceLock<Option<Image>> = OnceLock::new();
@@ -362,11 +389,21 @@ fn ship_atlas() -> Option<&'static Image> {
 /// Rotated, down-sampled sloop cell from `ships-atlas.png`. The pivot is the
 /// hull centre; bow points to the game heading (0 = East, 4 = South).
 pub fn ship_sprite_image(heading: u8, sails: bool, height_px: u32) -> Option<&'static Image> {
+    ship_sprite_for(ShipKind::Sloop, heading, sails, height_px)
+}
+
+/// Same rotation/pivot pipeline for any isolated ship cell of the atlas.
+pub fn ship_sprite_for(
+    kind: ShipKind,
+    heading: u8,
+    sails: bool,
+    height_px: u32,
+) -> Option<&'static Image> {
     static CACHE: OnceLock<ShipSpriteCache> = OnceLock::new();
     let atlas = ship_atlas()?;
     let height = height_px.max(12);
     let heading = heading % 16;
-    let key = (height, heading, sails);
+    let key = (height, heading, sails, kind.index());
     let mut cache = CACHE
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
@@ -374,7 +411,7 @@ pub fn ship_sprite_image(heading: u8, sails: bool, height_px: u32) -> Option<&'s
     if let Some(image) = cache.get(&key) {
         return Some(*image);
     }
-    let cell = if sails { SLOOP_HIGH } else { SLOOP_LOW };
+    let cell = kind.cell(sails);
     let scale = height as f32 / cell.height as f32;
     let width_px = cell.width as f32 * scale;
     let size = ((width_px * width_px + (height as f32) * (height as f32))
@@ -1331,6 +1368,256 @@ fn port_welcome(fb: &mut View, app: &App) {
     );
 }
 
+const TAVERN_BYTES: &[u8] = include_bytes!("../assets/art/tavern.png");
+const PORTRAITS_BYTES: &[u8] = include_bytes!("../assets/art/portraits-atlas.png");
+type TavernCache = Mutex<HashMap<(u32, u32), Image>>;
+static PORTRAITS_CACHE: OnceLock<PortraitCache> = OnceLock::new();
+
+fn with_tavern_backdrop<R>(width: u32, height: u32, draw: impl FnOnce(&Image) -> R) -> Option<R> {
+    static SOURCE: OnceLock<Option<Image>> = OnceLock::new();
+    static CACHE: OnceLock<TavernCache> = OnceLock::new();
+    let source = SOURCE
+        .get_or_init(|| Image::decode_png(TAVERN_BYTES).ok())
+        .as_ref()?;
+    let mut cache = CACHE
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let image = cache.entry((width, height)).or_insert_with(|| {
+        let mut scaled = Framebuffer::new(width, height);
+        scaled.clear(Pixel::TRANSPARENT);
+        scaled.draw_image_fit(
+            source,
+            Rect {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            },
+            ImageFit::Cover,
+            ImageFilter::Linear,
+        );
+        Image::from_rgba8(width, height, scaled.as_rgba8().to_vec()).expect("tavern backdrop")
+    });
+    Some(draw(image))
+}
+
+fn portraits_atlas() -> Option<&'static Image> {
+    static ATLAS: OnceLock<Option<Image>> = OnceLock::new();
+    ATLAS
+        .get_or_init(|| Image::decode_png(PORTRAITS_BYTES).ok())
+        .as_ref()
+}
+
+type PortraitCache = Mutex<HashMap<(usize, u32, u32), Image>>;
+
+/// Crops a single 512 x 512 bust from the atlas and scales it once per size.
+fn with_portrait<R>(
+    portrait: usize,
+    width: u32,
+    height: u32,
+    draw: impl FnOnce(&Image) -> R,
+) -> Option<R> {
+    let atlas = portraits_atlas()?;
+    let cache = PORTRAITS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut cache = cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let image = cache.entry((portrait, width, height)).or_insert_with(|| {
+        let mut scaled = Framebuffer::new(width, height);
+        scaled.clear(Pixel::TRANSPARENT);
+        scaled.draw_image_region_fit(
+            atlas,
+            tavern::portrait_cell(portrait),
+            Rect {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            },
+            ImageFit::Contain,
+            ImageFilter::Linear,
+        );
+        Image::from_rgba8(width, height, scaled.as_rgba8().to_vec()).expect("portrait")
+    });
+    Some(draw(image))
+}
+
+fn tavern_action_hint(app: &App, port: usize) -> String {
+    if app.tavern_character != MARA {
+        return String::new();
+    }
+    if let Some(active) = app.contract.active {
+        let offer = active.offer;
+        if offer.destination == port {
+            if app.economy.cargo()[offer.good] >= offer.quantity {
+                format!(
+                    "{} : remettre la cargaison et recevoir la prime  |  {} : abandonner",
+                    app.controls.action_short_label(INTERACT),
+                    app.controls.primary_label(SWITCH_SIDE)
+                )
+            } else {
+                format!(
+                    "Cargaison insuffisante - {} : abandonner le contrat",
+                    app.controls.primary_label(SWITCH_SIDE)
+                )
+            }
+        } else {
+            format!(
+                "Livraison attendue à {}  |  {} : abandonner",
+                PORTS[offer.destination].name,
+                app.controls.primary_label(SWITCH_SIDE)
+            )
+        }
+    } else {
+        format!(
+            "{} : accepter le contrat  |  {} : sortir",
+            app.controls.action_short_label(INTERACT),
+            app.controls.primary_label(PAUSE)
+        )
+    }
+}
+
+fn tavern(fb: &mut View, app: &App) {
+    let Some(port) = app.docked_port() else {
+        return;
+    };
+    let phys_w = (fb.width() as f32 * fb.scale()).round() as u32;
+    let phys_h = (fb.height() as f32 * fb.scale()).round() as u32;
+    let _ = with_tavern_backdrop(phys_w, phys_h, |image| {
+        fb.draw_image_logical(0, 0, image);
+    });
+    let speaker = tavern::speaker(port, app.tavern_character);
+
+    fb.fill_rect(20, 252, 920, 22, Pixel::rgb(12, 30, 39));
+    {
+        let mut faces = typefaces();
+        for index in 0..CHARACTER_COUNT {
+            let name = tavern::speaker(port, index).name;
+            let color = if index == app.tavern_character {
+                GOLD
+            } else {
+                MUTED
+            };
+            fb.draw_text_left(
+                &mut faces.data,
+                name,
+                44 + index as i32 * 224,
+                256,
+                12.0,
+                color,
+            );
+        }
+    }
+
+    fb.fill_rect(20, 280, 920, 248, INK);
+    fb.draw_rect(20, 280, 920, 248, GOLD);
+    fb.draw_rect(24, 284, 912, 240, Pixel::rgb(57, 76, 73));
+
+    fb.fill_rect(34, 314, 184, 184, Pixel::rgb(5, 15, 21));
+    fb.draw_rect(34, 314, 184, 184, GOLD);
+    let portrait_w = fb.len(180);
+    let portrait_h = fb.len(180);
+    let _ = with_portrait(speaker.portrait, portrait_w, portrait_h, |image| {
+        fb.draw_image_logical(36, 316, image);
+    });
+
+    let mut faces = typefaces();
+    let title = format!("Taverne de {}", PORTS[port].name);
+    fb.draw_text_left(&mut faces.title, &title, 238, 288, 21.0, PAPER);
+    fb.draw_text_left(&mut faces.title, speaker.name, 238, 314, 28.0, GOLD);
+    fb.draw_text_left(&mut faces.data, speaker.role, 240, 342, 12.0, MUTED);
+    fb.draw_line(238, 360, 912, 360, Pixel::rgb(57, 76, 73));
+
+    let dialogue = match app.tavern_character {
+        tavern::BASILE => tavern::basile_line(port, app.traffic.latest_event()),
+        tavern::LOCAL => {
+            let good = port % GOODS.len();
+            let stock = app.economy.stock(port, good).unwrap_or_default();
+            let buy = app.economy.marginal(port, good, Side::Buy);
+            let sell = app.economy.marginal(port, good, Side::Sell);
+            tavern::local_line(port, stock, buy, sell)
+        }
+        MARA => tavern::mara_line(&app.contract, port, app.economy.cargo()),
+        _ => tavern::elias_line(
+            &app.traffic,
+            app.sea_sites.iter().filter(|site| **site).count(),
+            app.known_lore().len(),
+        ),
+    };
+    let dialogue_x = fb.x(238);
+    let dialogue_y = fb.y(366);
+    let dialogue_w = fb.len(672);
+    let dialogue_h = fb.len(96);
+    let dialogue_px = fb.scale() * 16.0;
+    typography::draw_block(
+        &mut faces.story,
+        fb.raw_fb(),
+        &dialogue,
+        Rect {
+            x: dialogue_x,
+            y: dialogue_y,
+            width: dialogue_w,
+            height: dialogue_h,
+        },
+        dialogue_px,
+        PAPER,
+    );
+    if !app.tavern_status.is_empty() {
+        fb.draw_text_left(&mut faces.story, &app.tavern_status, 238, 458, 14.0, GOLD);
+    }
+    let hint = tavern_action_hint(app, port);
+    if !hint.is_empty() {
+        fb.draw_text_left(&mut faces.data, &hint, 238, 480, 11.0, PAPER);
+    }
+    fb.draw_text_left(
+        &mut faces.data,
+        "Gauche/Droite : interlocuteur   |   Échap : sortir de la taverne",
+        238,
+        504,
+        9.5,
+        MUTED,
+    );
+}
+
+fn traffic_ships(fb: &mut View, app: &App, cx: i32, cy: i32) {
+    for ship in &app.traffic.ships {
+        let x = ((ship.position[0] + SCALE / 2) / SCALE) as i32 - cx;
+        let y = ((ship.position[1] + SCALE / 2) / SCALE) as i32 - cy;
+        if x < -80 || x > fb.width() + 80 || y < -80 || y > fb.height() + 80 {
+            continue;
+        }
+        fb.draw_line(x - 12, y + 6, x + 10, y + 6, Pixel::rgb(8, 52, 68));
+        fb.draw_line(x - 8, y + 9, x + 7, y + 9, Pixel::rgb(8, 52, 68));
+        let height_px = ((44.0 * fb.scale()).round() as u32).max(12);
+        if let Some(sprite) = ship_sprite_for(ShipKind::Brig, ship.heading, ship.sails, height_px) {
+            fb.draw_image_centered(x, y, sprite);
+        }
+        let mut faces = typefaces();
+        let name_w = typography::width(&mut faces.data, ship.name, 10.0);
+        label_outlined(
+            &mut faces.data,
+            fb,
+            x - name_w / 2,
+            y - 34,
+            ship.name,
+            10.0,
+            PAPER,
+        );
+        let cargo = ship.cargo_label();
+        let cargo_w = typography::width(&mut faces.data, &cargo, 8.5);
+        label_outlined(
+            &mut faces.data,
+            fb,
+            x - cargo_w / 2,
+            y - 23,
+            &cargo,
+            8.5,
+            GOLD,
+        );
+    }
+}
+
 fn hud(fb: &mut View, app: &App) {
     let w = fb.width();
     let y = fb.height() - HUD_HEIGHT as i32;
@@ -1471,8 +1758,9 @@ fn hud(fb: &mut View, app: &App) {
         fb.draw_text_left(
             &mut faces.data,
             &format!(
-                "{} : ouvrir le marché",
-                app.controls.action_short_label(INTERACT)
+                "{} : marché   |   {} : taverne",
+                app.controls.action_short_label(INTERACT),
+                app.controls.action_short_label(TAVERN)
             ),
             18,
             y + 54,
@@ -1497,12 +1785,13 @@ fn hud(fb: &mut View, app: &App) {
         GOLD,
     );
     let command_line = format!(
-        "{} / {} barre  |  {} / {} voiles  |  {} marché  |  {} pause  |  {} carte  |  {} journal  |  {} son",
+        "{} / {} barre  |  {} / {} voiles  |  {} marché  |  {} taverne  |  {} pause  |  {} carte  |  {} journal  |  {} son",
         app.controls.primary_label(STEER_LEFT),
         app.controls.primary_label(STEER_RIGHT),
         app.controls.primary_label(SAILS_LOWER),
         app.controls.primary_label(SAILS_RAISE),
         app.controls.primary_label(INTERACT),
+        app.controls.primary_label(TAVERN),
         app.controls.primary_label(PAUSE),
         app.controls.primary_label(CHART),
         app.controls.primary_label(JOURNAL),
@@ -1512,16 +1801,16 @@ fn hud(fb: &mut View, app: &App) {
     fb.draw_text_left(
         &mut faces.data,
         &format!(
-            "Manette : {} {} barre  {} {} voiles  {} pause",
-            app.controls.binding_text(0, 1),
-            app.controls.binding_text(1, 1),
-            app.controls.binding_text(3, 1),
-            app.controls.binding_text(2, 1),
-            app.controls.binding_text(8, 1)
+            "Pad {} {} barre {} {} voiles {} pause",
+            app.controls.pad_label(STEER_LEFT),
+            app.controls.pad_label(STEER_RIGHT),
+            app.controls.pad_label(SAILS_LOWER),
+            app.controls.pad_label(SAILS_RAISE),
+            app.controls.pad_label(PAUSE)
         ),
         650,
-        y + 73,
-        10.0,
+        y + 74,
+        8.5,
         MUTED,
     );
 }
@@ -2374,12 +2663,12 @@ fn journal(fb: &mut View, app: &App) {
         SEPIA_LIGHT,
     );
     fb.draw_text_left(
-        &mut faces.data,
-        "Chaque notion s'ajoute ici quand vous la rencontrez en jouant.",
+        &mut faces.story,
+        &app.contract.status_line(),
         88,
-        499,
-        9.5,
-        SEPIA_LIGHT,
+        498,
+        12.0,
+        SEPIA,
     );
 }
 
@@ -2654,6 +2943,7 @@ fn world_view(fb: &mut View, app: &App) {
     sea_sites(fb, app, cx, cy, sea_h);
     ports(fb, cx, cy, sea_h, app.sim.ticks);
     wake(fb, app, cx, cy);
+    traffic_ships(fb, app, cx, cy);
     {
         let mut faces = typefaces();
         let card_visible = app.docked_port().is_some();
@@ -2718,6 +3008,10 @@ pub fn scene(fb: &mut Framebuffer, app: &App) {
 fn scene_view(fb: &mut View, app: &App) {
     if let Some(port) = app.market_port {
         market(fb, app, port);
+        return;
+    }
+    if app.tavern_open {
+        tavern(fb, app);
         return;
     }
     if app.journal_open {

@@ -1,14 +1,17 @@
 //! Frame input and fixed-step adapter; no renderer is needed to test it.
 use crate::{
+    contract::ContractBook,
     controls::{
         CHART, GameControls, INTERACT, JOURNAL, PAUSE, RESET, SAILS_LOWER, SAILS_RAISE, SOUND,
-        STEER_LEFT, STEER_RIGHT, SWITCH_SIDE,
+        STEER_LEFT, STEER_RIGHT, SWITCH_SIDE, TAVERN,
     },
     display::RenderResolution,
     economy::{CAPACITY, Economy, GOODS, Quote, Side, TradeError},
     menu::{MenuMode, MenuOutcome, MenuSystem, load_preferences, save_preferences},
     navigation::{Command, DISCOVERY_RADIUS, PORTS, SCALE, SEA_SITES, Simulation},
     sound::{Ambience, Cue, DEFAULT_AUDIO, SoundDirector, SoundLevel},
+    tavern::{CHARACTER_COUNT, MARA},
+    traffic::Traffic,
 };
 use gotoo_pixel_engine::{
     Audio, ControlBinding, Framebuffer, GamepadAxis, GamepadButton, GamepadId, Image, ImageFilter,
@@ -34,6 +37,10 @@ pub struct Controls {
     pub market_quantity: i8,
     /// Faster quantity steps in the market (Shift or a shoulder button).
     pub market_fast: bool,
+    pub tavern: bool,
+    /// Edge-triggered left/right for tavern speakers, so holding a key does not
+    /// spin through every character on consecutive frames.
+    pub tavern_turn: i8,
     /// Raw held nautical inputs, before opposite keys or input priorities cancel.
     pub nautical_held: bool,
     /// Newly pressed key or gamepad button while a menu capture is waiting.
@@ -241,6 +248,13 @@ pub struct App {
     pub audio: AudioSettings,
     pub display: RenderResolution,
     pub controls: GameControls,
+    pub traffic: Traffic,
+    pub world_alive: bool,
+    pub contract: ContractBook,
+    pub tavern_open: bool,
+    pub tavern_character: usize,
+    pub tavern_status: String,
+    abandon_armed: bool,
     hd_buffer: Option<Framebuffer>,
     sound_level: SoundLevel,
     started: bool,
@@ -281,6 +295,13 @@ impl Default for App {
             audio: DEFAULT_AUDIO,
             display: RenderResolution::Hd1080,
             controls: GameControls::new(),
+            traffic: Traffic::default(),
+            world_alive: false,
+            contract: ContractBook::default(),
+            tavern_open: false,
+            tavern_character: 0,
+            tavern_status: String::new(),
+            abandon_armed: false,
             hd_buffer: None,
             sound_level: SoundLevel::Discreet,
             started: false,
@@ -307,15 +328,24 @@ impl App {
     /// A fresh showcase game opens on a short captain's briefing. Tests and
     /// embedded simulations can keep using `App::default()` for a ready game.
     pub fn new_game() -> Self {
-        Self {
-            intro: true,
-            ..Self::default()
-        }
+        let mut app = Self::with_living_world();
+        app.intro = true;
+        app
+    }
+
+    /// Standard game with the autonomous merchant traffic enabled. The
+    /// historical `App::default()` stays a quiet fixture for older tests.
+    pub fn with_living_world() -> Self {
+        let mut app = Self::default();
+        app.world_alive = true;
+        app.economy = Economy::default();
+        app.traffic = Traffic::new(&mut app.economy);
+        app
     }
 
     /// Real launch state: the main menu is an invitation before the briefing.
     pub fn with_main_menu() -> Self {
-        let mut app = Self::default();
+        let mut app = Self::with_living_world();
         app.menu.open_main();
         app
     }
@@ -338,6 +368,117 @@ impl App {
     pub fn open_main_menu(&mut self) {
         self.menu.open_main();
         self.paused = false;
+    }
+
+    pub fn open_tavern(&mut self) {
+        if self.docked_port().is_none() {
+            return;
+        }
+        self.tavern_open = true;
+        self.tavern_character = 0;
+        self.tavern_status.clear();
+        self.abandon_armed = false;
+        self.navigation_latched = true;
+        self.clear_pending();
+    }
+
+    fn close_tavern(&mut self) {
+        self.tavern_open = false;
+        self.abandon_armed = false;
+        self.navigation_latched = true;
+        self.clear_pending();
+    }
+
+    fn tavern_primary_action(&mut self) {
+        let Some(port) = self.docked_port() else {
+            self.close_tavern();
+            return;
+        };
+        if self.tavern_character != MARA {
+            return;
+        }
+        if let Some(active) = self.contract.active {
+            if active.offer.destination != port {
+                self.tavern_status = format!(
+                    "Livraison attendue à {}.",
+                    PORTS[active.offer.destination].name
+                );
+                return;
+            }
+            let day = self.economy.day();
+            match self.contract.deliver(&mut self.economy, port, day) {
+                Ok((reward, quantity)) => {
+                    let good = active.offer.good;
+                    self.first_voyage.record(port, good, Side::Sell, quantity);
+                    self.tavern_status = format!("Marchandise remise. Prime reçue : +{reward} OR.");
+                    self.notice = Some(Notice {
+                        title: "CONTRAT LIVRÉ",
+                        text: format!(
+                            "{} {} remis à {} - +{} OR",
+                            quantity, GOODS[good], PORTS[port].name, reward
+                        ),
+                        remaining_ms: NOTICE_MS,
+                    });
+                    self.pending_cues.push(Cue::Trade);
+                    self.pending_cues.push(Cue::Voyage);
+                }
+                Err(error) => {
+                    self.tavern_status = error.message().to_owned();
+                }
+            }
+            return;
+        }
+        if self.contract.accept(port) {
+            let offer = crate::contract::offer_for(port);
+            self.tavern_status = format!(
+                "Contrat accepté : {} {}. Achetez le lot au marché.",
+                offer.quantity, GOODS[offer.good]
+            );
+            self.notice = Some(Notice {
+                title: "CONTRAT ACCEPTÉ",
+                text: format!(
+                    "Livrer {} {} à {} - {} OR",
+                    offer.quantity, GOODS[offer.good], PORTS[offer.destination].name, offer.reward
+                ),
+                remaining_ms: NOTICE_MS,
+            });
+            self.pending_cues.push(Cue::UiConfirm);
+        }
+    }
+
+    fn tavern_secondary_action(&mut self) {
+        if self.tavern_character != MARA || self.contract.active.is_none() {
+            return;
+        }
+        if !self.abandon_armed {
+            self.abandon_armed = true;
+            self.tavern_status =
+                "Confirmez avec l'action achat/vente pour abandonner le contrat.".to_owned();
+            return;
+        }
+        self.contract.abandon(self.economy.day());
+        self.abandon_armed = false;
+        self.tavern_status = "Contrat abandonné.".to_owned();
+        self.pending_cues.push(Cue::UiConfirm);
+    }
+
+    fn advance_tavern(&mut self, controls: Controls) {
+        if controls.pause || controls.market_close {
+            self.close_tavern();
+            return;
+        }
+        if controls.tavern_turn != 0 {
+            self.tavern_character = (self.tavern_character as i8 + controls.tavern_turn.signum())
+                .rem_euclid(CHARACTER_COUNT as i8) as usize;
+            self.abandon_armed = false;
+            self.tavern_status.clear();
+            return;
+        }
+        if controls.market {
+            self.tavern_primary_action();
+        } else if controls.market_side {
+            self.tavern_secondary_action();
+        }
     }
 
     /// Reconciles the menu's abstract pages with the game session.
@@ -460,6 +601,7 @@ impl App {
             && self.market_port.is_none()
             && !self.chart_open
             && !self.journal_open
+            && !self.tavern_open
         {
             self.open_pause_menu();
         } else {
@@ -702,6 +844,16 @@ impl App {
     fn reset(&mut self) {
         self.sim = Simulation::default();
         self.economy = Economy::default();
+        if self.world_alive {
+            self.traffic = Traffic::new(&mut self.economy);
+        } else {
+            self.traffic = Traffic::default();
+        }
+        self.contract = ContractBook::default();
+        self.tavern_open = false;
+        self.tavern_character = 0;
+        self.tavern_status.clear();
+        self.abandon_armed = false;
         self.first_voyage = FirstVoyage::default();
         self.cargo_cost = [0; 3];
         self.intro = false;
@@ -765,6 +917,8 @@ impl App {
             sound: action(SOUND).pressed(),
             market: action(INTERACT).pressed(),
             market_close: input.gamepad_button_any(GamepadButton::East).pressed(),
+            tavern: action(TAVERN).pressed(),
+            tavern_turn: i8::from(right.pressed()) - i8::from(left.pressed()),
             market_side: action(SWITCH_SIDE).pressed(),
             market_row: i8::from(lower.pressed()) - i8::from(raise.pressed()),
             market_quantity: i8::from(right.pressed()) - i8::from(left.pressed()),
@@ -807,6 +961,10 @@ impl App {
             }
             return;
         }
+        if self.tavern_open {
+            self.advance_tavern(controls);
+            return;
+        }
         if self.market_port.is_some() {
             self.advance_market(controls);
             return;
@@ -840,6 +998,10 @@ impl App {
             return;
         }
         if self.paused {
+            return;
+        }
+        if controls.tavern && self.docked_port().is_some() {
+            self.open_tavern();
             return;
         }
         if controls.market
@@ -918,6 +1080,9 @@ impl App {
                 if dx * dx + dy * dy <= radius * radius {
                     self.discover_site(index);
                 }
+            }
+            if self.world_alive {
+                self.traffic.tick(&mut self.economy);
             }
             if self.sim.position != previous && self.sim.ticks.is_multiple_of(3) {
                 self.wake

@@ -209,7 +209,7 @@ fn controls_can_be_reassigned_conflicts_are_reported_and_defaults_restored() {
     step_menu(&mut app, cancel());
     assert_eq!(app.menu.page(), MenuPage::Controls);
 
-    for _ in 0..10 {
+    for _ in 0..11 {
         step_menu(&mut app, down());
     }
     step_menu(&mut app, confirm());
@@ -243,7 +243,7 @@ fn gamepad_binding_capture_accepts_gamepad_only() {
         &mut app,
         Controls {
             captured_binding: Some(ControlBinding::Gamepad(
-                gotoo_pixel_engine::GamepadButton::RightTrigger,
+                gotoo_pixel_engine::GamepadButton::LeftTrigger,
             )),
             ..Controls::default()
         },
@@ -252,7 +252,7 @@ fn gamepad_binding_capture_accepts_gamepad_only() {
     assert_eq!(
         app.controls.binding(0, GAMEPAD_SLOT),
         Some(ControlBinding::Gamepad(
-            gotoo_pixel_engine::GamepadButton::RightTrigger
+            gotoo_pixel_engine::GamepadButton::LeftTrigger
         ))
     );
 }
@@ -365,7 +365,7 @@ fn menu_views_render_distinct_read_only_frames() {
     assert!(fb != audio_view);
     assert_eq!(app.audio, audio);
     assert_eq!(app.sim, sim);
-    assert_eq!(ACTION_SPECS.len(), 11);
+    assert_eq!(ACTION_SPECS.len(), 12);
     assert_eq!(
         app.controls.binding(0, GAMEPAD_SLOT),
         Some(ControlBinding::Gamepad(

@@ -360,6 +360,169 @@ fn main() -> io::Result<()> {
         draw::scene(&mut hd, &app);
         save(dir, name, &hd)?;
     }
+    // Living archipelago: traffic, tavern characters, contract and delivery.
+    let mut living = App::with_living_world();
+    living.render(&mut hd);
+    save(dir, "go4-living-port-brise-1080", &hd)?;
+    for _ in 0..100 {
+        living.advance(Duration::from_millis(100), Controls::default());
+    }
+    living.sim.position = [600 * SCALE, 620 * SCALE];
+    living.sim.ports_inside = [false; 3];
+    living.sim.sails = true;
+    living.render(&mut hd);
+    save(dir, "go4-traffic-sea-1080", &hd)?;
+
+    living.advance(
+        Duration::ZERO,
+        Controls {
+            reset: true,
+            ..Controls::default()
+        },
+    );
+    for _ in 0..100 {
+        living.advance(Duration::from_millis(100), Controls::default());
+    }
+    living.advance(
+        Duration::ZERO,
+        Controls {
+            tavern: true,
+            ..Controls::default()
+        },
+    );
+    assert!(living.tavern_open);
+    living.render(&mut hd);
+    save(dir, "go4-tavern-basile-1080", &hd)?;
+    living.advance(
+        Duration::ZERO,
+        Controls {
+            tavern_turn: 1,
+            ..Controls::default()
+        },
+    );
+    living.render(&mut hd);
+    save(dir, "go4-tavern-local-1080", &hd)?;
+    living.advance(
+        Duration::ZERO,
+        Controls {
+            tavern_turn: 1,
+            ..Controls::default()
+        },
+    );
+    living.render(&mut hd);
+    save(dir, "go4-tavern-mara-offer-1080", &hd)?;
+    living.advance(
+        Duration::ZERO,
+        Controls {
+            market: true,
+            ..Controls::default()
+        },
+    );
+    living.render(&mut hd);
+    save(dir, "go4-tavern-mara-active-1080", &hd)?;
+    living.advance(
+        Duration::ZERO,
+        Controls {
+            pause: true,
+            ..Controls::default()
+        },
+    );
+    living.advance(
+        Duration::ZERO,
+        Controls {
+            market: true,
+            ..Controls::default()
+        },
+    );
+    for _ in 0..7 {
+        living.advance(
+            Duration::ZERO,
+            Controls {
+                market_quantity: 1,
+                ..Controls::default()
+            },
+        );
+    }
+    living.advance(
+        Duration::ZERO,
+        Controls {
+            market: true,
+            ..Controls::default()
+        },
+    );
+    living.advance(
+        Duration::ZERO,
+        Controls {
+            market_close: true,
+            ..Controls::default()
+        },
+    );
+    living.advance(Duration::from_millis(20), Controls::default());
+    for line in include_str!("../tests/fixtures/brise-phare.txt")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+    {
+        let fields: Vec<i32> = line
+            .split_whitespace()
+            .map(|value| value.parse().unwrap())
+            .collect();
+        for repeat in 0..fields[0] {
+            living.advance(
+                Duration::from_millis(20),
+                Controls {
+                    rudder: fields[1] as i8,
+                    raise: repeat == 0 && fields[2] == 1,
+                    lower: repeat == 0 && fields[3] == 1,
+                    ..Controls::default()
+                },
+            );
+        }
+    }
+    assert_eq!(living.docked_port(), Some(1));
+    living.advance(
+        Duration::ZERO,
+        Controls {
+            tavern: true,
+            ..Controls::default()
+        },
+    );
+    living.advance(
+        Duration::ZERO,
+        Controls {
+            tavern_turn: 1,
+            ..Controls::default()
+        },
+    );
+    living.advance(
+        Duration::ZERO,
+        Controls {
+            tavern_turn: 1,
+            ..Controls::default()
+        },
+    );
+    living.render(&mut hd);
+    save(dir, "go4-tavern-delivery-1080", &hd)?;
+    living.advance(
+        Duration::ZERO,
+        Controls {
+            market: true,
+            ..Controls::default()
+        },
+    );
+    living.render(&mut hd);
+    save(dir, "go4-tavern-delivered-1080", &hd)?;
+    living.advance(
+        Duration::ZERO,
+        Controls {
+            pause: true,
+            ..Controls::default()
+        },
+    );
+    living.render(&mut hd);
+    save(dir, "go4-contract-delivered-1080", &hd)?;
+    living.journal_open = true;
+    living.render(&mut hd);
+    save(dir, "go4-journal-contract-1080", &hd)?;
     println!("CPU captures: {}", dir.display());
     Ok(())
 }
