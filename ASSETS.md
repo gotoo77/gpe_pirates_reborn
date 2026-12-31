@@ -60,3 +60,25 @@ Les trois polices sont copiées depuis le catalogue GPE P4 verrouillé (`gotoo-p
 | `assets/fonts/lato/font.ttf` | Lato — données, HUD, marché, contrôles | 656 568 o | `d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251` |
 
 Chargement : `OutlineFont::from_bytes` de GPE via la feature `outline-fonts`, dans `src/typography.rs`, pour le rendu maison, et dans `src/menu.rs` pour les widgets GPE `MenuStack` / `UiStateStore`.
+
+## Pack artistique HD (GO PIRATES-DEV-AUTONOME-03)
+
+Source : `/mnt/i/PIRATES-DEV-AUTONOME-03.zip`, extrait dans un répertoire temporaire isolé puis copié **octet pour octet** dans `assets/art/`. Les fichiers originaux `ASSET-PACK.md` et `manifest.json` du pack sont conservés dans `assets/art/`. Tous ces PNG sont des créations originales pour Pirates Reborn (31/12/2026, selon le manifeste du pack) ; aucun asset d'un jeu existant n'est repris.
+
+| Fichier | Dimensions / mode | Taille | SHA-256 |
+|---|---|---:|---|
+| `assets/art/port-phare.png` | 1672 × 941 RGB | 3 340 249 o | `7908c3bb8acf15b4e7749ef876f6c8509160451b1fa1e86622f15c6cd1a371e0` |
+| `assets/art/port-anse.png` | 1672 × 941 RGB | 3 328 521 o | `551c6217920d81ef6bd33e146fe3f61f6ce88af4d1704f747b8ef17a6932149e` |
+| `assets/art/ships-atlas.png` | 1254 × 1254 RGBA | 987 795 o | `b6cdd3f5c0c1509cb461667c2474749bc2eb43c8cc94de13091612a1db361218` |
+| `assets/art/goods-atlas.png` | 1254 × 1254 RGBA | 1 820 618 o | `9ad41e944f150e645f9cb2a9e4dff5d5e00d916d74a58550ec3dc4486c0a54e5` |
+| `assets/art/world-atlas.png` | 1536 × 1024 RGBA | 3 107 177 o | `0ccfa04056d3dac91384968a03e96792d035eca17d982ddbaf661029eba1bd1b` |
+
+Le fichier `assets/art/port-brise.png` (1672 × 941 RGB, SHA-256 `a1d2e8eb1eccc1c9992d3fb1c98bd87e1509c724d81453ec76cd4f7795743598`) avait été fourni par le pack précédent et reste intact ; il sert aussi de fond au menu principal.
+
+### Cellules utilisées
+
+- **Navires** (`ships-atlas.png`) : Sloop voiles hautes `(210, 8, 500, 550)` et Sloop voiles basses `(770, 8, 1030, 550)`. Chaque cellule est découpée avec ses bornes, pivot au centre de la coque `(50 %, 70 %)`, tournée en 16 caps et réduite à la taille physique de rendu. Le Brig reste en réserve, conformément au pack.
+- **Marchandises** (`goods-atlas.png`) : Sucre `(0, 115, 395, 605)`, Bois `(395, 155, 854, 605)`, Outils `(854, 115, 1254, 630)` affichés en `ImageFit::Contain` dans les cartes du marché. Or, Tonneau et Carte restent disponibles dans l'atlas.
+- **Décors** (`world-atlas.png`) : palmiers, forêt tropicale, rochers, maisons, quai/entrepôt et phare. Les cellules utilisées sont isolées et validées sur l'alpha avant placement sur terre ; le phare est placé à Port-Phare et le village sur chaque île. La géométrie de collision `land_contains` n'est pas modifiée.
+
+Les atlas sources ne sont jamais affichés entiers comme sprites. La transparence, les bornes et la distinction des cellules sont vérifiées par `draw::tests::atlas_cells_are_bounded_transparent_and_distinct`, `render::atlas_ship_sprites_are_rotated_distinct_transparent_and_sails_change` et les tests de rendu HD.

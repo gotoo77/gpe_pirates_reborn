@@ -1,5 +1,6 @@
 pub mod app;
 pub mod controls;
+pub mod display;
 pub mod draw;
 pub mod economy;
 pub mod menu;
@@ -8,7 +9,6 @@ pub mod preferences;
 pub mod sound;
 pub mod typography;
 use gotoo_pixel_engine::{EngineConfig, EngineError, Frame, Game, GameResult, run};
-use navigation::{HEIGHT, WIDTH};
 
 impl Game for app::App {
     fn update(&mut self, frame: &mut Frame<'_>) -> GameResult {
@@ -26,14 +26,25 @@ impl Game for app::App {
 }
 
 pub fn start() -> Result<(), EngineError> {
+    let (width, height) = launch_size();
     run(
         EngineConfig {
             title: "Pirates Reborn - Premier voyage".into(),
-            framebuffer_width: WIDTH,
-            framebuffer_height: HEIGHT,
-            window_width: WIDTH * 3 / 2,
-            window_height: HEIGHT * 3 / 2,
+            framebuffer_width: width,
+            framebuffer_height: height,
+            window_width: width,
+            window_height: height,
         },
         app::App::with_main_menu(),
     )
+}
+
+/// Host framebuffer chosen at launch. The in-game "Affichage" page selects
+/// the logical render resolution; `PIRATES_RESOLUTION` selects the native host size.
+fn launch_size() -> (u32, u32) {
+    match std::env::var("PIRATES_RESOLUTION").ok().as_deref() {
+        Some("720p") => (1280, 720),
+        Some("1440p") => (2560, 1440),
+        _ => (1920, 1080),
+    }
 }

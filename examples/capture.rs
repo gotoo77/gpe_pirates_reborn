@@ -239,6 +239,10 @@ fn main() -> io::Result<()> {
         ..Controls::default()
     });
     menu.advance_menu(Controls {
+        lower: true,
+        ..Controls::default()
+    });
+    menu.advance_menu(Controls {
         market: true,
         ..Controls::default()
     });
@@ -281,6 +285,81 @@ fn main() -> io::Result<()> {
     paused.open_pause_menu();
     paused.render(&mut fb);
     save(dir, "go3-pause-menu", &fb)?;
+
+    let mut display_menu = App::with_main_menu();
+    display_menu.advance_menu(Controls::default());
+    display_menu.advance_menu(Controls {
+        lower: true,
+        ..Controls::default()
+    });
+    display_menu.advance_menu(Controls {
+        market: true,
+        ..Controls::default()
+    });
+    display_menu.advance_menu(Controls::default());
+    display_menu.advance_menu(Controls {
+        lower: true,
+        ..Controls::default()
+    });
+    display_menu.advance_menu(Controls {
+        market: true,
+        ..Controls::default()
+    });
+    assert_eq!(display_menu.menu.page(), MenuPage::Display);
+    display_menu.render(&mut fb);
+    save(dir, "go3-display", &fb)?;
+    let mut hd_pause = App::default();
+    hd_pause.open_pause_menu();
+    let mut hd_pause_fb = Framebuffer::new(1920, 1080);
+    hd_pause.render(&mut hd_pause_fb);
+    save(dir, "hd-pause-menu-1080", &hd_pause_fb)?;
+
+    // HD captures: the same logical 960 x 540 layout drawn at native
+    // 720p, 1080p and 1440p framebuffer sizes.
+    let mut hd_app = App::default();
+    for (label, width, height) in [
+        ("hd-sea-720", 1280, 720),
+        ("hd-sea-1080", 1920, 1080),
+        ("hd-sea-1440", 2560, 1440),
+    ] {
+        let mut hd = Framebuffer::new(width, height);
+        draw::scene(&mut hd, &hd_app);
+        save(dir, label, &hd)?;
+    }
+    let mut hd = Framebuffer::new(1920, 1080);
+    let hd_intro = App::new_game();
+    draw::scene(&mut hd, &hd_intro);
+    save(dir, "hd-briefing-1080", &hd)?;
+    let mut hd_menu = App::with_main_menu();
+    hd_menu.render(&mut hd);
+    save(dir, "hd-main-menu-1080", &hd)?;
+    draw::scene(&mut hd, &market);
+    save(dir, "hd-market-1080", &hd)?;
+    voyage.journal_open = true;
+    draw::scene(&mut hd, &voyage);
+    save(dir, "hd-journal-1080", &hd)?;
+    voyage.journal_open = false;
+    voyage.chart_open = true;
+    draw::scene(&mut hd, &voyage);
+    save(dir, "hd-chart-1080", &hd)?;
+    hd_app.sim.sails = true;
+    hd_app.sim.position = [600 * SCALE, 600 * SCALE];
+    hd_app.sim.ports_inside = [false; 3];
+    hd_app.sim.ticks = 40;
+    draw::scene(&mut hd, &hd_app);
+    save(dir, "hd-sailing-1080", &hd)?;
+    for (name, port) in [("hd-port-phare-1080", 1), ("hd-port-anse-1080", 2)] {
+        let mut app = App::default();
+        app.sim.position = [
+            PORTS[port].position[0] * SCALE,
+            PORTS[port].position[1] * SCALE,
+        ];
+        app.sim.ports_inside = [false; 3];
+        app.sim.ports_inside[port] = true;
+        app.sim.sails = false;
+        draw::scene(&mut hd, &app);
+        save(dir, name, &hd)?;
+    }
     println!("CPU captures: {}", dir.display());
     Ok(())
 }

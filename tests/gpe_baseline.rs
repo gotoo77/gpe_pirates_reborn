@@ -4,8 +4,9 @@ use gotoo_pixel_engine::{
 use gpe_pirates_reborn::{
     app::{App, Controls},
     controls::{ACTION_SPECS, GAMEPAD_SLOT, KEYBOARD_SLOT, STEER_LEFT},
+    display::RenderResolution,
     menu::{MenuMode, MenuPage},
-    preferences::{AUDIO_KEY, CONTROLS_KEY},
+    preferences::{AUDIO_KEY, CONTROLS_KEY, DISPLAY_KEY},
     sound::{DEFAULT_AUDIO, SoundLevel},
 };
 use std::collections::HashMap;
@@ -64,9 +65,18 @@ fn open_audio(app: &mut App) {
     assert_eq!(app.menu.page(), MenuPage::Audio);
 }
 
+fn open_display(app: &mut App) {
+    open_main_options(app);
+    step_menu(app, Controls::default());
+    step_menu(app, down());
+    step_menu(app, confirm());
+    assert_eq!(app.menu.page(), MenuPage::Display);
+}
+
 fn open_controls(app: &mut App) {
     open_main_options(app);
     step_menu(app, Controls::default());
+    step_menu(app, down());
     step_menu(app, down());
     step_menu(app, confirm());
     assert_eq!(app.menu.page(), MenuPage::Controls);
@@ -275,6 +285,42 @@ fn audio_and_controls_persist_through_gpe_local_storage() {
 }
 
 #[test]
+fn display_menu_selects_logical_resolution_and_persists() {
+    let mut app = App::with_main_menu();
+    assert_eq!(app.display, RenderResolution::Hd1080);
+    open_display(&mut app);
+    step_menu(&mut app, Controls::default());
+    step_menu(&mut app, down());
+    step_menu(&mut app, down());
+    step_menu(&mut app, confirm());
+    assert_eq!(app.display, RenderResolution::Hd1440);
+    let mut storage = MemoryStorage::default();
+    app.sync_storage(&mut storage);
+    assert!(storage.0.contains_key(DISPLAY_KEY));
+    let mut reloaded = App::with_main_menu();
+    reloaded.sync_storage(&mut storage);
+    assert_eq!(reloaded.display, RenderResolution::Hd1440);
+}
+
+#[test]
+fn hd_render_is_read_only_for_simulation_and_economy() {
+    let mut app = App::default();
+    let sim = app.sim.clone();
+    let economy = app.economy.clone();
+    let mut fb = Framebuffer::new(1920, 1080);
+    app.display = RenderResolution::Hd1080;
+    app.render(&mut fb);
+    let at_1080 = fb.clone();
+    assert_ne!(at_1080.pixel(0, 0), None);
+    app.display = RenderResolution::Hd1440;
+    app.render(&mut fb);
+    app.display = RenderResolution::Hd720;
+    app.render(&mut fb);
+    assert_eq!(app.sim, sim);
+    assert_eq!(app.economy, economy);
+}
+
+#[test]
 fn quit_from_main_menu_requests_exit_on_native() {
     let mut app = App::with_main_menu();
     step_menu(&mut app, Controls::default());
@@ -310,6 +356,7 @@ fn menu_views_render_distinct_read_only_frames() {
 
     step_menu(&mut app, cancel());
     step_menu(&mut app, Controls::default());
+    step_menu(&mut app, down());
     step_menu(&mut app, down());
     step_menu(&mut app, confirm());
     assert_eq!(app.menu.page(), MenuPage::Controls);

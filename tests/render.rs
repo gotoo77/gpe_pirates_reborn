@@ -1,7 +1,7 @@
 use gotoo_pixel_engine::{Framebuffer, Pixel};
 use gpe_pirates_reborn::{
     app::{App, Controls},
-    draw::{scene, ship},
+    draw::{scene, ship, ship_sprite_image},
     navigation::{HEIGHT, SCALE, SEA_HEIGHT, WIDTH, camera},
 };
 use std::time::Duration;
@@ -59,7 +59,6 @@ fn hud_stays_in_screen_space_and_pause_is_visible() {
 fn whole_ship_remains_visible_at_every_world_corner_and_beneath_overlays() {
     let mut app = App::default();
     let mut fb = Framebuffer::new(WIDTH, HEIGHT);
-    let background = Pixel::rgb(255, 0, 255);
     for pos in [[7, 7], [1593, 7], [7, 993], [1593, 993], [1500, 50]] {
         app.sim.position = pos.map(|v| v * SCALE);
         let cam = camera(app.sim.position);
@@ -68,19 +67,56 @@ fn whole_ship_remains_visible_at_every_world_corner_and_beneath_overlays() {
         for heading in 0..16 {
             app.sim.heading = heading;
             scene(&mut fb, &app);
-            let mut sprite = Framebuffer::new(40, 40);
-            sprite.clear(background);
-            ship(&mut sprite, 20, 20, heading, false);
-            for sy in 0..40 {
-                for sx in 0..40 {
-                    let color = sprite.pixel(sx, sy).unwrap();
-                    if color != background {
-                        assert!((0..WIDTH as i32).contains(&(x + sx - 20)));
-                        assert!((0..SEA_HEIGHT as i32).contains(&(y + sy - 20)));
-                        assert_eq!(fb.pixel(x + sx - 20, y + sy - 20), Some(color));
+            let sprite = ship_sprite_image(heading, false, 36).expect("atlas ship sprite");
+            let sw = sprite.width() as i32;
+            let sh = sprite.height() as i32;
+            let rgba = sprite.as_rgba8();
+            let mut opaque = 0;
+            for sy in 0..sh {
+                for sx in 0..sw {
+                    let index = ((sy * sw + sx) * 4) as usize;
+                    let color = &rgba[index..index + 4];
+                    if color[3] == 255 {
+                        opaque += 1;
+                        let px = x + sx - sw / 2;
+                        let py = y + sy - sh / 2;
+                        assert!((0..WIDTH as i32).contains(&px));
+                        assert!((0..SEA_HEIGHT as i32).contains(&py));
+                        assert_eq!(
+                            fb.pixel(px, py),
+                            Some(Pixel::rgb(color[0], color[1], color[2]))
+                        );
                     }
                 }
             }
+            assert!(opaque > 100);
+        }
+    }
+}
+
+#[test]
+fn atlas_ship_sprites_are_rotated_distinct_transparent_and_sails_change() {
+    let mut seen = Vec::new();
+    for heading in 0..16 {
+        let high = ship_sprite_image(heading, true, 36).expect("high sails");
+        let low = ship_sprite_image(heading, false, 36).expect("low sails");
+        assert_ne!(high, low);
+        assert_eq!(high.width(), high.height());
+        assert_eq!(low.width(), low.height());
+        assert_eq!(high.as_rgba8()[3], 0);
+        let opaque = high
+            .as_rgba8()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[3] > 200)
+            .count();
+        assert!(opaque > 100);
+        seen.push(high.clone());
+    }
+    for i in 0..16 {
+        for j in 0..i {
+            assert_ne!(seen[i], seen[j]);
         }
     }
 }
@@ -110,7 +146,6 @@ fn chart_ship_is_not_hidden_by_return_help_at_world_edges() {
     let map_h = (HEIGHT - gpe_pirates_reborn::navigation::HUD_HEIGHT - 56).min(560) as i32;
     let map_w = map_h * 8 / 5;
     let ox = (WIDTH as i32 - map_w) / 2;
-    let background = Pixel::rgb(255, 0, 255);
     for [wx, wy] in [[7, 7], [1593, 993], [100, 975]] {
         app.sim.position = [wx * SCALE, wy * SCALE];
         let x = ox + (wx * i64::from(map_w) / 1600) as i32;
@@ -118,17 +153,25 @@ fn chart_ship_is_not_hidden_by_return_help_at_world_edges() {
         for heading in 0..16 {
             app.sim.heading = heading;
             scene(&mut fb, &app);
-            let mut expected = Framebuffer::new(40, 40);
-            expected.clear(background);
-            ship(&mut expected, 20, 20, heading, false);
-            for sy in 0..40 {
-                for sx in 0..40 {
-                    let color = expected.pixel(sx, sy).unwrap();
-                    if color != background {
-                        assert_eq!(fb.pixel(x + sx - 20, y + sy - 20), Some(color));
+            let sprite = ship_sprite_image(heading, false, 24).expect("atlas ship sprite");
+            let sw = sprite.width() as i32;
+            let sh = sprite.height() as i32;
+            let rgba = sprite.as_rgba8();
+            let mut opaque = 0;
+            for sy in 0..sh {
+                for sx in 0..sw {
+                    let index = ((sy * sw + sx) * 4) as usize;
+                    let color = &rgba[index..index + 4];
+                    if color[3] == 255 {
+                        opaque += 1;
+                        assert_eq!(
+                            fb.pixel(x + sx - sw / 2, y + sy - sh / 2),
+                            Some(Pixel::rgb(color[0], color[1], color[2]))
+                        );
                     }
                 }
             }
+            assert!(opaque > 30);
         }
     }
 }

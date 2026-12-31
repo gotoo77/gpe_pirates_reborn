@@ -3,6 +3,7 @@
 use crate::{
     app::Controls,
     controls::{ACTION_SPECS, GAMEPAD_SLOT, GameControls, KEYBOARD_SLOT, action_label},
+    display::RenderResolution,
     sound::DEFAULT_AUDIO,
     typography::{self, Face, typefaces},
 };
@@ -33,6 +34,7 @@ pub enum MenuPage {
     Pause,
     Options,
     Audio,
+    Display,
     Controls,
     Rebind(usize),
     Capture(usize, usize),
@@ -127,6 +129,7 @@ impl MenuSystem {
             MenuPage::Pause => "PAUSE",
             MenuPage::Options => "OPTIONS",
             MenuPage::Audio => "AUDIO",
+            MenuPage::Display => "AFFICHAGE",
             MenuPage::Controls => "COMMANDES",
             MenuPage::Rebind(_) => "RÉASSIGNER",
             MenuPage::Capture(..) => "NOUVELLE COMMANDE",
@@ -145,11 +148,15 @@ impl MenuSystem {
             },
             MenuPage::Options => Size {
                 width: 480,
-                height: 160,
+                height: 200,
             },
             MenuPage::Audio => Size {
                 width: 640,
                 height: 284,
+            },
+            MenuPage::Display => Size {
+                width: 700,
+                height: 220,
             },
             MenuPage::Controls => Size {
                 width: 860,
@@ -167,11 +174,15 @@ impl MenuSystem {
     }
 
     fn theme_for(page: MenuPage) -> UiTheme {
+        Self::theme_for_scale(page, 1.0)
+    }
+
+    fn theme_for_scale(page: MenuPage, scale: f32) -> UiTheme {
         let compact = matches!(page, MenuPage::Controls);
         UiTheme {
-            padding: if compact { 10 } else { 14 },
-            row_height: if compact { 28 } else { 36 },
-            row_spacing: if compact { 2 } else { 6 },
+            padding: (((if compact { 10.0 } else { 14.0 }) * scale).round() as u32).max(1),
+            row_height: (((if compact { 28.0 } else { 36.0 }) * scale).round() as u32).max(1),
+            row_spacing: (((if compact { 2.0 } else { 6.0 }) * scale).round() as u32).max(1),
             text_scale: 1,
             text: PAPER,
             muted_text: MUTED,
@@ -210,6 +221,7 @@ impl MenuSystem {
         &mut self,
         controls: Controls,
         audio: &mut AudioSettings,
+        display: &mut RenderResolution,
         game_controls: &mut GameControls,
     ) -> MenuOutcome {
         if !self.active {
@@ -270,7 +282,7 @@ impl MenuSystem {
             nav,
             theme,
             stylesheet,
-            |ui| build_page(ui, page, &audio_snapshot, game_controls, &status),
+            |ui| build_page(ui, page, &audio_snapshot, *display, game_controls, &status),
         );
 
         if nav.cancel || output.cancel_requested() {
@@ -319,10 +331,14 @@ impl MenuSystem {
                     return MenuOutcome::Navigated;
                 }
                 if output.activated(handles.buttons[1]) {
-                    self.stack.push(MenuPage::Controls);
+                    self.stack.push(MenuPage::Display);
                     return MenuOutcome::Navigated;
                 }
                 if output.activated(handles.buttons[2]) {
+                    self.stack.push(MenuPage::Controls);
+                    return MenuOutcome::Navigated;
+                }
+                if output.activated(handles.buttons[3]) {
                     self.stack.back();
                     return MenuOutcome::Navigated;
                 }
@@ -343,6 +359,21 @@ impl MenuSystem {
                     *audio = DEFAULT_AUDIO;
                 }
                 if output.activated(handles.buttons[1]) {
+                    self.stack.back();
+                    return MenuOutcome::Navigated;
+                }
+            }
+            MenuPage::Display => {
+                if output.activated(handles.buttons[0]) {
+                    *display = RenderResolution::Hd720;
+                }
+                if output.activated(handles.buttons[1]) {
+                    *display = RenderResolution::Hd1080;
+                }
+                if output.activated(handles.buttons[2]) {
+                    *display = RenderResolution::Hd1440;
+                }
+                if output.activated(handles.buttons[3]) {
                     self.stack.back();
                     return MenuOutcome::Navigated;
                 }
@@ -383,78 +414,125 @@ impl MenuSystem {
         MenuOutcome::None
     }
 
-    fn panel_geometry(page: MenuPage, width: i32, height: i32) -> (Rect, (i32, i32)) {
+    fn panel_geometry(page: MenuPage, width: i32, height: i32, scale: f32) -> (Rect, (i32, i32)) {
         let surface = Self::surface_for(page);
+        let surface_w = ((surface.width as f32) * scale).round() as u32;
+        let surface_h = ((surface.height as f32) * scale).round() as u32;
         if page == MenuPage::Main {
             let panel = Rect {
-                x: 54,
-                y: 326,
-                width: surface.width + 20,
-                height: surface.height + 20,
+                x: sc(54, scale),
+                y: sc(326, scale),
+                width: surface_w + sc(20, scale) as u32,
+                height: surface_h + sc(20, scale) as u32,
             };
-            return (panel, (panel.x + 10, panel.y + 10));
+            let inset = sc(10, scale);
+            return (panel, (panel.x + inset, panel.y + inset));
         }
-        let panel_w = surface.width + 48;
-        let panel_h = surface.height + 108;
+        let panel_w = surface_w + sc(48, scale) as u32;
+        let panel_h = surface_h + sc(108, scale) as u32;
         let x = (width - panel_w as i32) / 2;
-        let y = ((height - panel_h as i32) / 2).max(6);
+        let y = ((height - panel_h as i32) / 2).max(sc(6, scale));
         let panel = Rect {
             x,
             y,
             width: panel_w,
             height: panel_h,
         };
-        (panel, (panel.x + 24, panel.y + 78))
+        (panel, (panel.x + sc(24, scale), panel.y + sc(78, scale)))
     }
 
-    pub fn draw(&mut self, fb: &mut Framebuffer, audio: &AudioSettings, controls: &GameControls) {
+    pub fn draw(
+        &mut self,
+        fb: &mut Framebuffer,
+        audio: &AudioSettings,
+        display: RenderResolution,
+        controls: &GameControls,
+    ) {
         let page = self.page();
+        let scale = (fb.width() as f32 / 960.0).max(0.5);
+        let border = (scale.round() as u32).max(1);
         if self.mode == MenuMode::Main {
             draw_backdrop(fb);
             if page == MenuPage::Main {
                 let mut faces = typefaces();
-                fb.fill_rect(34, 26, 580, 166, INK);
-                fb.draw_rect(34, 26, 580, 166, GOLD);
-                fb.draw_rect(39, 31, 570, 156, WOOD);
-                typography::draw_left(&mut faces.title, fb, "Pirates Reborn", 56, 44, 54.0, PAPER);
+                let plaque = Rect {
+                    x: sc(34, scale),
+                    y: sc(26, scale),
+                    width: scu(580, scale),
+                    height: scu(166, scale),
+                };
+                fb.fill_rect(plaque.x, plaque.y, plaque.width, plaque.height, INK);
+                draw_border(fb, plaque, GOLD, border);
+                let inset = sc(5, scale);
+                draw_border(
+                    fb,
+                    Rect {
+                        x: plaque.x + inset,
+                        y: plaque.y + inset,
+                        width: plaque.width.saturating_sub((inset * 2) as u32),
+                        height: plaque.height.saturating_sub((inset * 2) as u32),
+                    },
+                    WOOD,
+                    border,
+                );
+                typography::draw_left(
+                    &mut faces.title,
+                    fb,
+                    "Pirates Reborn",
+                    sc(56, scale),
+                    sc(44, scale),
+                    54.0 * scale,
+                    PAPER,
+                );
                 typography::draw_left(
                     &mut faces.story,
                     fb,
                     "Archipel des Trois Vents",
-                    58,
-                    106,
-                    24.0,
+                    sc(58, scale),
+                    sc(106, scale),
+                    24.0 * scale,
                     GOLD,
                 );
                 typography::draw_left(
                     &mut faces.story,
                     fb,
                     "Un navire, trois ports, une mer à apprendre.",
-                    60,
-                    134,
-                    16.0,
+                    sc(60, scale),
+                    sc(134, scale),
+                    16.0 * scale,
                     PAPER,
                 );
-                fb.draw_line(58, 160, 590, 160, GOLD);
+                fb.draw_line(
+                    sc(58, scale),
+                    sc(160, scale),
+                    sc(590, scale),
+                    sc(160, scale),
+                    GOLD,
+                );
             }
         }
         let (width, height) = (fb.width() as i32, fb.height() as i32);
-        let (panel, origin) = Self::panel_geometry(page, width, height);
+        let (panel, origin) = Self::panel_geometry(page, width, height, scale);
         fb.fill_rect(
-            panel.x + 5,
-            panel.y + 5,
+            panel.x + sc(5, scale),
+            panel.y + sc(5, scale),
             panel.width,
             panel.height,
             Pixel::rgb(5, 15, 21),
         );
         fb.fill_rect(panel.x, panel.y, panel.width, panel.height, INK);
-        fb.draw_rect(panel.x, panel.y, panel.width, panel.height, GOLD);
-        fb.draw_rect(
-            panel.x + 4,
-            panel.y + 4,
-            panel.width - 8,
-            panel.height - 8,
+        draw_border(fb, panel, GOLD, border);
+        let inset = sc(4, scale);
+        draw_border(
+            fb,
+            Rect {
+                x: panel.x + inset,
+                y: panel.y + inset,
+                width: panel.width.saturating_sub((inset * 2) as u32),
+                height: panel.height.saturating_sub((inset * 2) as u32),
+            },
             Pixel::rgb(57, 76, 73),
+            border,
         );
         if page != MenuPage::Main {
             let title = self.page_title();
@@ -469,14 +547,21 @@ impl MenuSystem {
                 fb,
                 title,
                 panel.x + panel.width as i32 / 2,
-                panel.y + 20,
-                title_px,
+                panel.y + sc(20, scale),
+                title_px * scale,
                 GOLD,
             );
             let subtitle = match page {
                 MenuPage::Pause => "Le voyage attend vos ordres.",
-                MenuPage::Options => "Réglez le son, le clavier et la manette.",
+                MenuPage::Options => "Réglez le son, l'affichage, le clavier et la manette.",
                 MenuPage::Audio => "Un seul jeu de volumes pour toute l'aventure.",
+                MenuPage::Display => {
+                    if cfg!(target_arch = "wasm32") {
+                        "Résolution logique de rendu ; plein écran via le navigateur, fenêtre redimensionnable."
+                    } else {
+                        "Résolution logique de rendu ; F11 ou Alt+Entrée : plein écran natif, fenêtre redimensionnable."
+                    }
+                }
                 MenuPage::Controls => "Choisissez une action à réassigner.",
                 MenuPage::Rebind(action) => ACTION_SPECS[action].label,
                 MenuPage::Capture(..) => "Appuyez sur la touche ou le bouton à associer.",
@@ -488,21 +573,25 @@ impl MenuSystem {
                     fb,
                     subtitle,
                     panel.x + panel.width as i32 / 2,
-                    panel.y + 57,
-                    16.0,
+                    panel.y + sc(57, scale),
+                    16.0 * scale,
                     MUTED,
                 );
             }
         }
 
-        let surface = Self::surface_for(page);
+        let logical = Self::surface_for(page);
+        let surface = Size {
+            width: scu(logical.width, scale),
+            height: scu(logical.height, scale),
+        };
         let mut scratch = Framebuffer::new(surface.width, surface.height);
         scratch.clear(Pixel::TRANSPARENT);
-        let theme = Self::theme_for(page);
+        let theme = Self::theme_for_scale(page, scale);
         let stylesheet = Self::stylesheet();
         let status = self.status.clone();
         let compact = matches!(page, MenuPage::Controls);
-        let text_px = if compact { 14.0 } else { 17.0 };
+        let text_px = (if compact { 14.0 } else { 17.0 }) * scale;
         let font = &mut self.ui_font;
         let (_, _) = run_with_input_styled_outline(
             &mut scratch,
@@ -518,7 +607,7 @@ impl MenuSystem {
                 text_px,
                 raster_scale: 2,
             },
-            |ui| build_page(ui, page, audio, controls, &status),
+            |ui| build_page(ui, page, audio, display, controls, &status),
         );
         if let Ok(image) =
             Image::from_rgba8(surface.width, surface.height, scratch.as_rgba8().to_vec())
@@ -543,6 +632,7 @@ fn build_page<'a>(
     ui: &mut UiBuilder<'a>,
     page: MenuPage,
     audio: &AudioSettings,
+    display: RenderResolution,
     controls: &GameControls,
     status: &str,
 ) -> PageHandles {
@@ -562,6 +652,7 @@ fn build_page<'a>(
         }
         MenuPage::Options => {
             buttons.push(ui.keyed("options.audio", |ui| ui.button("AUDIO")));
+            buttons.push(ui.keyed("options.display", |ui| ui.button("AFFICHAGE")));
             buttons.push(ui.keyed("options.controls", |ui| ui.button("COMMANDES")));
             buttons.push(ui.keyed("options.back", |ui| ui.button("RETOUR")));
         }
@@ -580,6 +671,22 @@ fn build_page<'a>(
             }));
             buttons.push(ui.keyed("audio.reset", |ui| ui.button("RÉINITIALISER L'AUDIO")));
             buttons.push(ui.keyed("audio.back", |ui| ui.button("RETOUR")));
+        }
+        MenuPage::Display => {
+            for (index, resolution) in RenderResolution::ALL.iter().enumerate() {
+                let label = format!(
+                    "{}  -  {}{}",
+                    resolution.label(),
+                    resolution.detail(),
+                    if *resolution == display {
+                        "  (actuel)"
+                    } else {
+                        ""
+                    }
+                );
+                buttons.push(ui.keyed(&format!("display.{index}"), |ui| ui.button(label)));
+            }
+            buttons.push(ui.keyed("display.back", |ui| ui.button("RETOUR")));
         }
         MenuPage::Controls => {
             for (index, row) in controls.row_labels().iter().enumerate() {
@@ -637,44 +744,92 @@ fn configuration_message(error: ConfigurationError) -> String {
     }
 }
 
+fn sc(value: i32, scale: f32) -> i32 {
+    (value as f32 * scale).round() as i32
+}
+
+fn scu(value: u32, scale: f32) -> u32 {
+    (value as f32 * scale).round().max(1.0) as u32
+}
+
+fn draw_border(fb: &mut Framebuffer, rect: Rect, color: Pixel, thickness: u32) {
+    let t = thickness.max(1).min(rect.width).min(rect.height);
+    if t == 0 {
+        return;
+    }
+    fb.fill_rect(rect.x, rect.y, rect.width, t, color);
+    fb.fill_rect(
+        rect.x,
+        rect.y + rect.height as i32 - t as i32,
+        rect.width,
+        t,
+        color,
+    );
+    fb.fill_rect(rect.x, rect.y, t, rect.height, color);
+    fb.fill_rect(
+        rect.x + rect.width as i32 - t as i32,
+        rect.y,
+        t,
+        rect.height,
+        color,
+    );
+}
+
 fn draw_backdrop(fb: &mut Framebuffer) {
-    if let Some(art) = title_backdrop() {
+    if let Some(art) = title_backdrop(fb.width(), fb.height()) {
         fb.draw_image(0, 0, art);
     } else {
         fb.clear(INK);
     }
 }
 
-fn title_backdrop() -> Option<&'static Image> {
-    static ART: OnceLock<Option<Image>> = OnceLock::new();
-    ART.get_or_init(|| {
-        let source = Image::decode_png(include_bytes!("../assets/art/port-brise.png")).ok()?;
-        let mut fb = Framebuffer::new(960, 540);
-        fb.clear(Pixel::TRANSPARENT);
-        fb.draw_image_fit(
-            &source,
-            Rect {
-                x: 0,
-                y: 0,
-                width: 960,
-                height: 540,
-            },
-            ImageFit::Cover,
-            ImageFilter::Linear,
-        );
-        Image::from_rgba8(960, 540, fb.as_rgba8().to_vec()).ok()
-    })
-    .as_ref()
+fn title_backdrop(width: u32, height: u32) -> Option<&'static Image> {
+    static SOURCE: OnceLock<Option<Image>> = OnceLock::new();
+    static CACHE: OnceLock<
+        std::sync::Mutex<std::collections::HashMap<(u32, u32), &'static Image>>,
+    > = OnceLock::new();
+    let source = SOURCE
+        .get_or_init(|| Image::decode_png(include_bytes!("../assets/art/port-brise.png")).ok())
+        .as_ref()?;
+    let mut cache = CACHE
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(image) = cache.get(&(width, height)) {
+        return Some(*image);
+    }
+    let mut fb = Framebuffer::new(width, height);
+    fb.clear(Pixel::TRANSPARENT);
+    fb.draw_image_fit(
+        source,
+        Rect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        },
+        ImageFit::Cover,
+        ImageFilter::Linear,
+    );
+    let leaked: &'static Image = Box::leak(Box::new(
+        Image::from_rgba8(width, height, fb.as_rgba8().to_vec()).ok()?,
+    ));
+    cache.insert((width, height), leaked);
+    Some(leaked)
 }
 
 /// Loads only the preferences persistence hooks; kept here so the menu owns its save path.
 pub fn load_preferences(
     storage: &mut dyn LocalStorage,
     audio: &mut AudioSettings,
+    display: &mut RenderResolution,
     controls: &mut GameControls,
 ) {
     if let Some(loaded) = crate::preferences::load_audio(storage) {
         *audio = loaded;
+    }
+    if let Some(loaded) = crate::preferences::load_display(storage) {
+        *display = loaded;
     }
     crate::preferences::load_controls(storage, controls);
 }
@@ -682,8 +837,10 @@ pub fn load_preferences(
 pub fn save_preferences(
     storage: &mut dyn LocalStorage,
     audio: AudioSettings,
+    display: RenderResolution,
     controls: &GameControls,
 ) {
     let _ = crate::preferences::save_audio(storage, audio);
+    let _ = crate::preferences::save_display(storage, display);
     let _ = crate::preferences::save_controls(storage, controls);
 }

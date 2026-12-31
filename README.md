@@ -6,6 +6,28 @@ Carte, graphismes, textes et données seront originaux. Aucun code ou asset prop
 
 ## Statut
 
+**Pirates Reborn HD - rendu natif 1080p/1440p, pack artistique HD et identité maritime**, sur `exp/pirates-dev-autonome-03`, dérivé de `exp/pirates-gpe-baseline-01` (`82534b976d7c66bd9edca47fbdbc0e748883481c`). Le framebuffer par défaut est désormais **1920 × 1080** (fenêtre 1920 × 1080, plus de 960 × 540 agrandi), avec résolutions logiques 720p / 1080p / 1440p dans `Options → Affichage`, `PIRATES_RESOLUTION=720p|1080p|1440p` au lancement, plein écran natif GPE `F11` / `Alt+Entrée` et fenêtre redimensionnable. Le pack artistique HD fourni est intégré : illustrations Port-Brise / Port-Phare / Port-Anse à l'accueil à quai, sprites de navire du `ships-atlas` (16 caps, voiles hautes/basses), icônes de marchandises du `goods-atlas`, décors du `world-atlas`. La typographie OFL (Cinzel, EB Garamond, Lato) est rendue par `OutlineFont` de GPE sur les menus, le HUD, le marché, le journal et la carte. Les menus GPE, commandes réassignables, réglages audio et préférences sont conservés. Détails, captures, tests, mesures et limites : [Pirates Reborn HD](docs/p6-hd.md) et [provenance des assets](ASSETS.md).
+
+### Lancer le candidat HD
+
+```bash
+cd /home/gduval/dev/pirates-dev-autonome-03 && cargo run --locked --release --bin pirates-reborn
+```
+
+Option de résolution hôte au lancement :
+
+```bash
+PIRATES_RESOLUTION=1440p cargo run --locked --release --bin pirates-reborn
+```
+
+Commandes : menu principal `JOUER / OPTIONS / QUITTER` ; `OPTIONS` contient `AUDIO`, `AFFICHAGE`, `COMMANDES`, `RETOUR` ; en jeu `Échap` ouvre la pause, `H` le journal, `M` la carte, `S` cycle le son, `R` nouvelle partie. Défauts : flèches barre/voiles, `Entrée` marché/confirmer, `Tab` achat/vente, `Maj + gauche/droite` quantité par 5.
+
+### Captures HD
+
+![Menu principal HD](docs/screenshots/hd-main-menu-1080.png)
+
+[Mer et Port-Brise 1080p](docs/screenshots/hd-sea-1080.png) · [Port-Phare 1080p](docs/screenshots/hd-port-phare-1080.png) · [Port-Anse 1080p](docs/screenshots/hd-port-anse-1080.png) · [Navigation 1080p](docs/screenshots/hd-sailing-1080.png) · [Marché 1080p](docs/screenshots/hd-market-1080.png) · [Journal 1080p](docs/screenshots/hd-journal-1080.png) · [Carte 1080p](docs/screenshots/hd-chart-1080.png) · [Pause 1080p](docs/screenshots/hd-pause-menu-1080.png) · [Affichage](docs/screenshots/go3-display.png)
+
 **GPE Baseline - Menus, commandes, audio et typographie**, sur `exp/pirates-gpe-baseline-01`, dérivé de P4 `47348476c3cea18c2921b39bd1945d634fb302b8`. Cette passe remplace les commandes codées en dur et les panneaux maison par les briques GPE (`MenuStack`, widgets `UiBuilder`, `AudioSettings`, `ControlConfiguration`, `LocalStorage`, `OutlineFont`) et introduit un vrai menu principal **Jouer / Options / Quitter**, un menu de pause GPE, la réassignation clavier/manette avec détection de conflits et restauration des défauts, la persistance des préférences, et une identité typographique maritime (Cinzel, EB Garamond, Lato, accents français). Le journal devient un carnet de capitaine, la carte un papier vieilli à rose des vents, le marché un comptoir marchand et le briefing une lettre de mission. Les assets audio/illustration fournis par Gotoo sont conservés. Détails, comparaison avant/après et delta GPE proposé : [GPE Baseline](docs/p5-gpe-baseline.md).
 
 ### Lancer le candidat

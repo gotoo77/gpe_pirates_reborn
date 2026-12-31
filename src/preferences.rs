@@ -1,9 +1,11 @@
 //! Minimal preferences persistence through GPE's LocalStorage contract.
 use crate::controls::GameControls;
+use crate::display::RenderResolution;
 use gotoo_pixel_engine::{LocalStorage, ui::menu::AudioSettings};
 
 pub const AUDIO_KEY: &str = "pirates.audio.v1";
 pub const CONTROLS_KEY: &str = "pirates.controls.v1";
+pub const DISPLAY_KEY: &str = "pirates.display.v1";
 
 pub fn encode_audio(settings: AudioSettings) -> String {
     format!(
@@ -53,6 +55,19 @@ pub fn load_controls(storage: &mut dyn LocalStorage, controls: &mut GameControls
 
 pub fn save_controls(storage: &mut dyn LocalStorage, controls: &GameControls) -> bool {
     storage.set(CONTROLS_KEY, &controls.encode()).is_ok()
+}
+
+pub fn load_display(storage: &mut dyn LocalStorage) -> Option<RenderResolution> {
+    storage
+        .get(DISPLAY_KEY)
+        .ok()
+        .flatten()
+        .as_deref()
+        .and_then(RenderResolution::from_name)
+}
+
+pub fn save_display(storage: &mut dyn LocalStorage, resolution: RenderResolution) -> bool {
+    storage.set(DISPLAY_KEY, resolution.label()).is_ok()
 }
 
 #[cfg(test)]

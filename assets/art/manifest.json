@@ -1,0 +1,47 @@
+[
+  {
+    "path": "assets/art/port-phare.png",
+    "bytes": 3340249,
+    "sha256": "7908c3bb8acf15b4e7749ef876f6c8509160451b1fa1e86622f15c6cd1a371e0",
+    "width": 1672,
+    "height": 941,
+    "mode": "RGB",
+    "provenance": "Original image generation for Pirates Reborn, 2026-12-31"
+  },
+  {
+    "path": "assets/art/port-anse.png",
+    "bytes": 3328521,
+    "sha256": "551c6217920d81ef6bd33e146fe3f61f6ce88af4d1704f747b8ef17a6932149e",
+    "width": 1672,
+    "height": 941,
+    "mode": "RGB",
+    "provenance": "Original image generation for Pirates Reborn, 2026-12-31"
+  },
+  {
+    "path": "assets/art/ships-atlas.png",
+    "bytes": 987795,
+    "sha256": "b6cdd3f5c0c1509cb461667c2474749bc2eb43c8cc94de13091612a1db361218",
+    "width": 1254,
+    "height": 1254,
+    "mode": "RGBA",
+    "provenance": "Original image generation for Pirates Reborn, 2026-12-31"
+  },
+  {
+    "path": "assets/art/goods-atlas.png",
+    "bytes": 1820618,
+    "sha256": "9ad41e944f150e645f9cb2a9e4dff5d5e00d916d74a58550ec3dc4486c0a54e5",
+    "width": 1254,
+    "height": 1254,
+    "mode": "RGBA",
+    "provenance": "Original image generation for Pirates Reborn, 2026-12-31"
+  },
+  {
+    "path": "assets/art/world-atlas.png",
+    "bytes": 3107177,
+    "sha256": "0ccfa04056d3dac91384968a03e96792d035eca17d982ddbaf661029eba1bd1b",
+    "width": 1536,
+    "height": 1024,
+    "mode": "RGBA",
+    "provenance": "Original image generation for Pirates Reborn, 2026-12-31"
+  }
+]

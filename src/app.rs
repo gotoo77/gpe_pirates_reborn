@@ -4,14 +4,15 @@ use crate::{
         CHART, GameControls, INTERACT, JOURNAL, PAUSE, RESET, SAILS_LOWER, SAILS_RAISE, SOUND,
         STEER_LEFT, STEER_RIGHT, SWITCH_SIDE,
     },
+    display::RenderResolution,
     economy::{CAPACITY, Economy, GOODS, Quote, Side, TradeError},
     menu::{MenuMode, MenuOutcome, MenuSystem, load_preferences, save_preferences},
     navigation::{Command, DISCOVERY_RADIUS, PORTS, SCALE, SEA_SITES, Simulation},
     sound::{Ambience, Cue, DEFAULT_AUDIO, SoundDirector, SoundLevel},
 };
 use gotoo_pixel_engine::{
-    Audio, ControlBinding, Framebuffer, GamepadAxis, GamepadButton, GamepadId, Input, Key,
-    LocalStorage, ui::menu::AudioSettings,
+    Audio, ControlBinding, Framebuffer, GamepadAxis, GamepadButton, GamepadId, Image, ImageFilter,
+    ImageFit, Input, Key, LocalStorage, Pixel, Rect, ui::menu::AudioSettings,
 };
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -162,20 +163,20 @@ impl Lore {
 
     pub const fn definition(self) -> &'static str {
         match self {
-            Self::Cabotage => "Navigation commerciale de port en port, le long des cotes.",
-            Self::Fret => "Marchandises transportees et reparties dans la cale du navire.",
+            Self::Cabotage => "Navigation commerciale de port en port, le long des côtes.",
+            Self::Fret => "Marchandises transportées et réparties dans la cale du navire.",
             Self::Exclusif => {
-                "Regles qui reservent le commerce colonial a certains ports et intermediaires."
+                "Règles qui réservent le commerce colonial à certains ports et intermédiaires."
             }
-            Self::Amer => "Repere visible de loin, qui aide le marin a se situer.",
+            Self::Amer => "Repère visible de loin, qui aide le marin à se situer.",
             Self::Flibustier => {
                 "Aventurier maritime des Antilles, entre course, commerce et alliances variables."
             }
             Self::LettreDeMarque => {
-                "Mandat autorisant une capture contre des ennemis designes, jamais une permission universelle."
+                "Mandat autorisant une capture contre des ennemis désignés, jamais une permission universelle."
             }
             Self::ChassePartie => {
-                "Accord d'equipage fixant les parts, les frais et les devoirs de chacun."
+                "Accord d'équipage fixant les parts, les frais et les devoirs de chacun."
             }
         }
     }
@@ -185,22 +186,22 @@ impl Lore {
             Self::Cabotage => "Naviguer entre les trois ports avec une cargaison.",
             Self::Fret => "La cale compte 30 places : chaque achat occupe le navire.",
             Self::Exclusif => "Chaque port a son stock et ses prix : comparez avant de partir.",
-            Self::Amer => "Le phare de Port-Phare signale l'entree du port.",
-            Self::Flibustier => "Port-Anse achete et vend selon ses propres besoins.",
-            Self::LettreDeMarque => "L'epave du Cormoran a conserve un mandat manuscrit.",
-            Self::ChassePartie => "Le tonneau a la derive contenait un accord d'equipage.",
+            Self::Amer => "Le phare de Port-Phare signale l'entrée du port.",
+            Self::Flibustier => "Port-Anse achète et vend selon ses propres besoins.",
+            Self::LettreDeMarque => "L'épave du Cormoran a conservé un mandat manuscrit.",
+            Self::ChassePartie => "Le tonneau à la dérive contenait un accord d'équipage.",
         }
     }
 
     pub const fn source(self) -> &'static str {
         match self {
-            Self::Cabotage => "A bord, a Port-Brise",
-            Self::Fret => "Au marche, au premier achat",
-            Self::Exclusif => "Au marche de Port-Brise",
+            Self::Cabotage => "À bord, à Port-Brise",
+            Self::Fret => "Au marché, au premier achat",
+            Self::Exclusif => "Au marché de Port-Brise",
             Self::Amer => "En approchant de Port-Phare",
             Self::Flibustier => "En approchant de Port-Anse",
-            Self::LettreDeMarque => "Sur l'epave du Cormoran",
-            Self::ChassePartie => "Sur le tonneau a la derive",
+            Self::LettreDeMarque => "Sur l'épave du Cormoran",
+            Self::ChassePartie => "Sur le tonneau à la dérive",
         }
     }
 }
@@ -238,7 +239,9 @@ pub struct App {
     pub sound: SoundDirector,
     pub menu: MenuSystem,
     pub audio: AudioSettings,
+    pub display: RenderResolution,
     pub controls: GameControls,
+    hd_buffer: Option<Framebuffer>,
     sound_level: SoundLevel,
     started: bool,
     quit_requested: bool,
@@ -276,7 +279,9 @@ impl Default for App {
             sound: SoundDirector::default(),
             menu: MenuSystem::new(),
             audio: DEFAULT_AUDIO,
+            display: RenderResolution::Hd1080,
             controls: GameControls::new(),
+            hd_buffer: None,
             sound_level: SoundLevel::Discreet,
             started: false,
             quit_requested: false,
@@ -338,10 +343,17 @@ impl App {
     /// Reconciles the menu's abstract pages with the game session.
     pub fn advance_menu(&mut self, controls: Controls) {
         let audio_before = self.audio;
-        let outcome = self
-            .menu
-            .handle_input(controls, &mut self.audio, &mut self.controls);
+        let display_before = self.display;
+        let outcome = self.menu.handle_input(
+            controls,
+            &mut self.audio,
+            &mut self.display,
+            &mut self.controls,
+        );
         if self.audio != audio_before {
+            self.preferences_dirty = true;
+        }
+        if self.display != display_before {
             self.preferences_dirty = true;
         }
         self.sound_level = SoundLevel::from_settings(self.audio);
@@ -389,12 +401,49 @@ impl App {
     }
 
     pub fn render(&mut self, framebuffer: &mut Framebuffer) {
+        let (target_w, target_h) = self.display.size();
+        if framebuffer.width() == target_w && framebuffer.height() == target_h {
+            self.draw_logical(framebuffer);
+            return;
+        }
+        let needs_new = !matches!(
+            &self.hd_buffer,
+            Some(buffer) if buffer.width() == target_w && buffer.height() == target_h
+        );
+        let mut buffer = if needs_new {
+            Framebuffer::new(target_w, target_h)
+        } else {
+            self.hd_buffer.take().expect("checked above")
+        };
+        self.draw_logical(&mut buffer);
+        if let Ok(image) = Image::from_rgba8(target_w, target_h, buffer.as_rgba8().to_vec()) {
+            framebuffer.clear(Pixel::rgb(5, 15, 21));
+            framebuffer.draw_image_fit(
+                &image,
+                Rect {
+                    x: 0,
+                    y: 0,
+                    width: framebuffer.width(),
+                    height: framebuffer.height(),
+                },
+                ImageFit::Stretch,
+                ImageFilter::Linear,
+            );
+        }
+        self.hd_buffer = Some(buffer);
+    }
+
+    fn draw_logical(&mut self, framebuffer: &mut Framebuffer) {
         if self.menu.active() {
             match self.menu.mode() {
-                MenuMode::Main => self.menu.draw(framebuffer, &self.audio, &self.controls),
+                MenuMode::Main => {
+                    self.menu
+                        .draw(framebuffer, &self.audio, self.display, &self.controls);
+                }
                 MenuMode::Pause => {
                     crate::draw::scene(framebuffer, self);
-                    self.menu.draw(framebuffer, &self.audio, &self.controls);
+                    self.menu
+                        .draw(framebuffer, &self.audio, self.display, &self.controls);
                 }
             }
         } else {
@@ -422,15 +471,17 @@ impl App {
         if !self.storage_loaded {
             self.storage_loaded = true;
             let mut audio = self.audio;
+            let mut display = self.display;
             let mut controls = self.controls.clone();
-            load_preferences(storage, &mut audio, &mut controls);
+            load_preferences(storage, &mut audio, &mut display, &mut controls);
             self.audio = audio;
+            self.display = display;
             self.controls = controls;
             self.sound_level = SoundLevel::from_settings(self.audio);
         }
         if self.preferences_dirty {
             self.preferences_dirty = false;
-            save_preferences(storage, self.audio, &self.controls);
+            save_preferences(storage, self.audio, self.display, &self.controls);
         }
     }
 

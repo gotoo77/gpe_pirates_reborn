@@ -23,7 +23,7 @@ fn main() {
     );
     black_box(sim);
     let mut app = App::default();
-    for (width, height) in [(WIDTH, HEIGHT), (1280, 720)] {
+    for (width, height) in [(WIDTH, HEIGHT), (1280, 720), (1920, 1080), (2560, 1440)] {
         let mut fb = Framebuffer::new(width, height);
         let cold = Instant::now();
         draw::scene(&mut fb, &app);

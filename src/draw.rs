@@ -13,9 +13,10 @@ use crate::{
     typography::{self, typefaces},
 };
 use gotoo_pixel_engine::{
-    Framebuffer, Image, ImageFilter, ImageFit, Pixel, Rect, outline_text::OutlineFont,
+    Framebuffer, Image, ImageFilter, ImageFit, ImageRegion, Pixel, Rect, outline_text::OutlineFont,
 };
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 const SEA: Pixel = Pixel::rgb(12, 66, 89);
 const INK: Pixel = Pixel::rgb(12, 30, 39);
@@ -36,28 +37,232 @@ const INK_DARK: Pixel = Pixel::rgb(40, 33, 26);
 const ACTIVE_GREEN: Pixel = Pixel::rgb(73, 132, 103);
 const BORDEAUX: Pixel = Pixel::rgb(119, 60, 55);
 
+/// A logical 960 x 540 pen over a framebuffer of any 16:9 resolution.
+/// Coordinates, line thickness, sprites and outline text are all drawn at the
+/// physical resolution of the framebuffer instead of magnifying a 960 x 540 image.
+type ShipSpriteCache = Mutex<HashMap<(u32, u8, bool), &'static Image>>;
+type PortArtCache = Mutex<HashMap<(usize, u32, u32), Image>>;
+
+struct View<'a> {
+    fb: &'a mut Framebuffer,
+    scale: f32,
+    brush: i32,
+    offset: [i32; 2],
+}
+
+impl<'a> View<'a> {
+    fn new(fb: &'a mut Framebuffer) -> Self {
+        let scale = (fb.width() as f32 / 960.0).max(0.25);
+        Self {
+            fb,
+            scale,
+            brush: (scale.round() as i32).max(1),
+            offset: [0, 0],
+        }
+    }
+
+    fn nested(fb: &'a mut Framebuffer, scale: f32, offset: [i32; 2]) -> Self {
+        Self {
+            fb,
+            scale,
+            brush: (scale.round() as i32).max(1),
+            offset,
+        }
+    }
+
+    fn width(&self) -> i32 {
+        (self.fb.width() as f32 / self.scale).round() as i32
+    }
+
+    fn height(&self) -> i32 {
+        (self.fb.height() as f32 / self.scale).round() as i32
+    }
+
+    fn scale(&self) -> f32 {
+        self.scale
+    }
+
+    fn x(&self, value: i32) -> i32 {
+        ((value - self.offset[0]) as f32 * self.scale).round() as i32
+    }
+
+    fn y(&self, value: i32) -> i32 {
+        ((value - self.offset[1]) as f32 * self.scale).round() as i32
+    }
+
+    fn len(&self, value: i32) -> u32 {
+        ((value as f32 * self.scale).round().max(0.0)) as u32
+    }
+
+    fn clear(&mut self, color: Pixel) {
+        self.fb.clear(color);
+    }
+
+    fn draw(&mut self, x: i32, y: i32, color: Pixel) {
+        let (px, py) = (self.x(x), self.y(y));
+        let size = self.brush.max(1) as u32;
+        self.fb.fill_rect(px, py, size, size, color);
+    }
+
+    fn fill_rect(&mut self, x: i32, y: i32, width: i32, height: i32, color: Pixel) {
+        self.fb.fill_rect(
+            self.x(x),
+            self.y(y),
+            self.len(width),
+            self.len(height),
+            color,
+        );
+    }
+
+    fn draw_rect(&mut self, x: i32, y: i32, width: i32, height: i32, color: Pixel) {
+        let (px, py, pw, ph) = (self.x(x), self.y(y), self.len(width), self.len(height));
+        let thickness = self.brush.max(1) as u32;
+        if pw == 0 || ph == 0 {
+            return;
+        }
+        let t = thickness.min(pw).min(ph);
+        self.fb.fill_rect(px, py, pw, t, color);
+        self.fb
+            .fill_rect(px, py + ph.saturating_sub(t) as i32, pw, t, color);
+        self.fb.fill_rect(px, py, t, ph, color);
+        self.fb
+            .fill_rect(px + pw.saturating_sub(t) as i32, py, t, ph, color);
+    }
+
+    fn draw_line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: Pixel) {
+        let (px0, py0, px1, py1) = (self.x(x0), self.y(y0), self.x(x1), self.y(y1));
+        for offset in 0..self.brush.max(1) {
+            self.fb
+                .draw_line(px0 + offset, py0, px1 + offset, py1, color);
+            self.fb
+                .draw_line(px0, py0 + offset, px1, py1 + offset, color);
+        }
+    }
+
+    fn draw_circle(&mut self, x: i32, y: i32, radius: i32, color: Pixel) {
+        self.fb
+            .draw_circle(self.x(x), self.y(y), self.len(radius), color);
+    }
+
+    fn fill_circle(&mut self, x: i32, y: i32, radius: i32, color: Pixel) {
+        self.fb
+            .fill_circle(self.x(x), self.y(y), self.len(radius), color);
+    }
+
+    fn draw_image_logical(&mut self, x: i32, y: i32, image: &Image) {
+        self.fb.draw_image(self.x(x), self.y(y), image);
+    }
+
+    fn draw_image_centered(&mut self, x: i32, y: i32, image: &Image) {
+        let px = self.x(x) - image.width() as i32 / 2;
+        let py = self.y(y) - image.height() as i32 / 2;
+        self.fb.draw_image(px, py, image);
+    }
+
+    fn draw_image_region_fit_logical(
+        &mut self,
+        image: &Image,
+        region: ImageRegion,
+        rect: Rect,
+        fit: ImageFit,
+        filter: ImageFilter,
+    ) {
+        self.fb.draw_image_region_fit(
+            image,
+            region,
+            Rect {
+                x: self.x(rect.x),
+                y: self.y(rect.y),
+                width: self.len(rect.width as i32),
+                height: self.len(rect.height as i32),
+            },
+            fit,
+            filter,
+        );
+    }
+
+    fn draw_text_left(
+        &mut self,
+        font: &mut OutlineFont,
+        text: &str,
+        x: i32,
+        y: i32,
+        px: f32,
+        color: Pixel,
+    ) {
+        typography::draw_left(
+            font,
+            self.fb,
+            text,
+            self.x(x),
+            self.y(y),
+            px * self.scale,
+            color,
+        );
+    }
+
+    fn draw_text_center(
+        &mut self,
+        font: &mut OutlineFont,
+        text: &str,
+        center_x: i32,
+        y: i32,
+        px: f32,
+        color: Pixel,
+    ) {
+        typography::draw_center(
+            font,
+            self.fb,
+            text,
+            self.x(center_x),
+            self.y(y),
+            px * self.scale,
+            color,
+        );
+    }
+
+    fn draw_text_right(
+        &mut self,
+        font: &mut OutlineFont,
+        text: &str,
+        right: i32,
+        y: i32,
+        px: f32,
+        color: Pixel,
+    ) {
+        typography::draw_right(
+            font,
+            self.fb,
+            text,
+            self.x(right),
+            self.y(y),
+            px * self.scale,
+            color,
+        );
+    }
+
+    fn raw_fb(&mut self) -> &mut Framebuffer {
+        self.fb
+    }
+}
+
 fn label_outlined(
     font: &mut OutlineFont,
-    fb: &mut Framebuffer,
+    fb: &mut View,
     x: i32,
     y: i32,
     text: &str,
     px: f32,
     color: Pixel,
 ) {
-    typography::draw_left(font, fb, text, x + 1, y + 1, px, INK);
-    typography::draw_left(font, fb, text, x, y, px, color);
+    fb.draw_text_left(font, text, x + 1, y + 1, px, INK);
+    fb.draw_text_left(font, text, x, y, px, color);
 }
 
 // A stable texture hash, not procedural geography or simulation randomness.
 fn grain(x: i32, y: i32) -> u32 {
     let v = (x as u32).wrapping_mul(0x45d9f3b) ^ (y as u32).wrapping_mul(0x119de1f3);
     (v ^ (v >> 16)).wrapping_mul(0x45d9f3b)
-}
-
-fn label(fb: &mut Framebuffer, x: i32, y: i32, text: &str, color: Pixel) {
-    fb.draw_text(x + 1, y + 1, text, INK);
-    fb.draw_text(x, y, text, color);
 }
 
 fn local_ship(f: i32, s: i32, sails: bool) -> Option<Pixel> {
@@ -114,6 +319,147 @@ fn local_ship(f: i32, s: i32, sails: bool) -> Option<Pixel> {
     color
 }
 
+const GOODS_ATLAS_BYTES: &[u8] = include_bytes!("../assets/art/goods-atlas.png");
+const GOODS_CELLS: [ImageRegion; 3] = [
+    ImageRegion::new(0, 115, 395, 490),
+    ImageRegion::new(395, 155, 459, 450),
+    ImageRegion::new(854, 115, 400, 515),
+];
+const WORLD_ATLAS_BYTES: &[u8] = include_bytes!("../assets/art/world-atlas.png");
+const WORLD_CELLS: [ImageRegion; 6] = [
+    ImageRegion::new(20, 10, 472, 461),
+    ImageRegion::new(532, 10, 470, 461),
+    ImageRegion::new(1041, 29, 472, 442),
+    ImageRegion::new(20, 507, 472, 501),
+    ImageRegion::new(532, 507, 475, 501),
+    ImageRegion::new(1123, 527, 355, 454),
+];
+const SHIP_ATLAS_BYTES: &[u8] = include_bytes!("../assets/art/ships-atlas.png");
+const SLOOP_HIGH: ImageRegion = ImageRegion::new(210, 8, 290, 542);
+const SLOOP_LOW: ImageRegion = ImageRegion::new(770, 8, 260, 542);
+
+fn goods_atlas() -> Option<&'static Image> {
+    static ATLAS: OnceLock<Option<Image>> = OnceLock::new();
+    ATLAS
+        .get_or_init(|| Image::decode_png(GOODS_ATLAS_BYTES).ok())
+        .as_ref()
+}
+
+fn world_atlas() -> Option<&'static Image> {
+    static ATLAS: OnceLock<Option<Image>> = OnceLock::new();
+    ATLAS
+        .get_or_init(|| Image::decode_png(WORLD_ATLAS_BYTES).ok())
+        .as_ref()
+}
+
+fn ship_atlas() -> Option<&'static Image> {
+    static ATLAS: OnceLock<Option<Image>> = OnceLock::new();
+    ATLAS
+        .get_or_init(|| Image::decode_png(SHIP_ATLAS_BYTES).ok())
+        .as_ref()
+}
+
+/// Rotated, down-sampled sloop cell from `ships-atlas.png`. The pivot is the
+/// hull centre; bow points to the game heading (0 = East, 4 = South).
+pub fn ship_sprite_image(heading: u8, sails: bool, height_px: u32) -> Option<&'static Image> {
+    static CACHE: OnceLock<ShipSpriteCache> = OnceLock::new();
+    let atlas = ship_atlas()?;
+    let height = height_px.max(12);
+    let heading = heading % 16;
+    let key = (height, heading, sails);
+    let mut cache = CACHE
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(image) = cache.get(&key) {
+        return Some(*image);
+    }
+    let cell = if sails { SLOOP_HIGH } else { SLOOP_LOW };
+    let scale = height as f32 / cell.height as f32;
+    let width_px = cell.width as f32 * scale;
+    let size = ((width_px * width_px + (height as f32) * (height as f32))
+        .sqrt()
+        .ceil() as u32)
+        .max(height);
+    let source = atlas.as_rgba8();
+    let src_w = atlas.width() as i32;
+    let pivot_x = cell.x as f32 + cell.width as f32 * 0.5;
+    let pivot_y = cell.y as f32 + cell.height as f32 * 0.70;
+    let theta = std::f32::consts::FRAC_PI_2 + (heading as f32) * std::f32::consts::PI / 8.0;
+    let (sin, cos) = theta.sin_cos();
+    let half = size as f32 / 2.0;
+    let mut out = vec![0_u8; (size * size * 4) as usize];
+    for py in 0..size {
+        for px in 0..size {
+            let dx = px as f32 - half + 0.5;
+            let dy = py as f32 - half + 0.5;
+            let sx = pivot_x + (dx * cos + dy * sin) / scale;
+            let sy = pivot_y + (-dx * sin + dy * cos) / scale;
+            let cell_left = cell.x as f32;
+            let cell_top = cell.y as f32;
+            let cell_right = (cell.x + cell.width) as f32;
+            let cell_bottom = (cell.y + cell.height) as f32;
+            if sx < cell_left || sy < cell_top || sx >= cell_right || sy >= cell_bottom {
+                continue;
+            }
+            let x0 = sx.floor() as i32;
+            let y0 = sy.floor() as i32;
+            let fx = sx - x0 as f32;
+            let fy = sy - y0 as f32;
+            let mut weight_sum = 0.0_f32;
+            let mut alpha_sum = 0.0_f32;
+            let mut color_weight = 0.0_f32;
+            let mut color = [0.0_f32; 3];
+            for (ox, oy, weight) in [
+                (0, 0, (1.0 - fx) * (1.0 - fy)),
+                (1, 0, fx * (1.0 - fy)),
+                (0, 1, (1.0 - fx) * fy),
+                (1, 1, fx * fy),
+            ] {
+                let xx = x0 + ox;
+                let yy = y0 + oy;
+                if weight <= 0.0
+                    || (xx as f32) < cell_left
+                    || (yy as f32) < cell_top
+                    || (xx as f32) >= cell_right
+                    || (yy as f32) >= cell_bottom
+                {
+                    continue;
+                }
+                let index = ((yy as u32 * src_w as u32 + xx as u32) * 4) as usize;
+                let sample = &source[index..index + 4];
+                let alpha = f32::from(sample[3]);
+                weight_sum += weight;
+                alpha_sum += alpha * weight;
+                let weighted = alpha * weight;
+                color_weight += weighted;
+                for channel in 0..3 {
+                    color[channel] += f32::from(sample[channel]) * weighted;
+                }
+            }
+            if weight_sum <= 0.0 || color_weight <= 0.5 {
+                continue;
+            }
+            let index = ((py * size + px) * 4) as usize;
+            let alpha = (alpha_sum / weight_sum).round().clamp(0.0, 255.0);
+            let alpha = if alpha >= 250.0 {
+                255.0
+            } else if alpha < 8.0 {
+                0.0
+            } else {
+                alpha
+            };
+            out[index] = (color[0] / color_weight).round().clamp(0.0, 255.0) as u8;
+            out[index + 1] = (color[1] / color_weight).round().clamp(0.0, 255.0) as u8;
+            out[index + 2] = (color[2] / color_weight).round().clamp(0.0, 255.0) as u8;
+            out[index + 3] = alpha as u8;
+        }
+    }
+    let image: &'static Image = Box::leak(Box::new(Image::from_rgba8(size, size, out).ok()?));
+    cache.insert(key, image);
+    Some(image)
+}
+
 /// 26-pixel hull, two masts, scarlet pennant. Physical hull remains ±6.
 pub fn ship(fb: &mut Framebuffer, x: i32, y: i32, heading: u8, sails: bool) {
     let [hx, hy] = HEADINGS[usize::from(heading)];
@@ -135,7 +481,7 @@ pub fn ship(fb: &mut Framebuffer, x: i32, y: i32, heading: u8, sails: bool) {
     }
 }
 
-fn palm(fb: &mut Framebuffer, x: i32, y: i32) {
+fn palm(fb: &mut View, x: i32, y: i32) {
     fb.fill_rect(x - 5, y + 8, 17, 4, Pixel::rgb(48, 99, 54));
     fb.draw_line(x + 2, y + 8, x, y - 4, WOOD);
     fb.draw_line(x + 3, y + 8, x + 1, y - 4, GOLD);
@@ -155,7 +501,7 @@ fn palm(fb: &mut Framebuffer, x: i32, y: i32) {
     fb.draw(x, y - 4, GOLD);
 }
 
-fn sugar_canes(fb: &mut Framebuffer, x: i32, y: i32) {
+fn sugar_canes(fb: &mut View, x: i32, y: i32) {
     fb.fill_rect(x - 10, y + 6, 21, 3, Pixel::rgb(48, 99, 54));
     for (index, dx) in (-10..=9).step_by(4).enumerate() {
         let height = 9 + (index % 3) as i32;
@@ -170,7 +516,7 @@ fn sugar_canes(fb: &mut Framebuffer, x: i32, y: i32) {
     }
 }
 
-fn timber_stack(fb: &mut Framebuffer, x: i32, y: i32) {
+fn timber_stack(fb: &mut View, x: i32, y: i32) {
     fb.fill_rect(x - 11, y + 5, 23, 3, Pixel::rgb(48, 99, 54));
     for row in 0..3 {
         let inset = row % 2;
@@ -196,7 +542,7 @@ fn timber_stack(fb: &mut Framebuffer, x: i32, y: i32) {
     }
 }
 
-fn forge_mark(fb: &mut Framebuffer, x: i32, y: i32) {
+fn forge_mark(fb: &mut View, x: i32, y: i32) {
     fb.fill_rect(x - 9, y + 4, 19, 4, Pixel::rgb(103, 101, 76));
     fb.fill_rect(x - 6, y - 1, 12, 6, Pixel::rgb(74, 86, 68));
     fb.fill_rect(x - 3, y - 4, 6, 4, Pixel::rgb(54, 62, 60));
@@ -217,107 +563,150 @@ struct IslandArt {
 static ART: OnceLock<[IslandArt; 4]> = OnceLock::new();
 
 fn island_art() -> &'static [IslandArt; 4] {
-    ART.get_or_init(|| {
-        std::array::from_fn(|i| {
-            let [x, y, w, h] = ISLANDS[i].rect;
-            let (w, h) = ((w + 32) as usize, (h + 32) as usize);
-            let origin = [x as i32 - 16, y as i32 - 16];
-            let mut mask = vec![false; w * h];
-            for yy in 0..h {
-                for xx in 0..w {
-                    mask[yy * w + xx] = land_contains([
-                        i64::from(origin[0]) + xx as i64,
-                        i64::from(origin[1]) + yy as i64,
-                    ]);
+    ART.get_or_init(|| build_island_art(1.0))
+}
+
+fn with_island_art<R>(scale: f32, draw: impl FnOnce(&[IslandArt; 4]) -> R) -> R {
+    if (scale - 1.0).abs() < 0.001 {
+        return draw(island_art());
+    }
+    static CACHE: OnceLock<Mutex<HashMap<u32, [IslandArt; 4]>>> = OnceLock::new();
+    let key = (scale * 1000.0).round() as u32;
+    let mut cache = CACHE
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let entry = cache.entry(key).or_insert_with(|| build_island_art(scale));
+    draw(entry)
+}
+
+fn build_island_art(scale: f32) -> [IslandArt; 4] {
+    std::array::from_fn(|i| {
+        let [x, y, w, h] = ISLANDS[i].rect;
+        let logical_w = (w + 32) as usize;
+        let logical_h = (h + 32) as usize;
+        let origin = [x as i32 - 16, y as i32 - 16];
+        let mut mask = vec![false; logical_w * logical_h];
+        for yy in 0..logical_h {
+            for xx in 0..logical_w {
+                mask[yy * logical_w + xx] = land_contains([
+                    i64::from(origin[0]) + xx as i64,
+                    i64::from(origin[1]) + yy as i64,
+                ]);
+            }
+        }
+        // Manhattan distance to the opposite material: beaches and shallows
+        // stay on their own side of the exact polygon silhouette.
+        let mut distance = vec![1000_i32; logical_w * logical_h];
+        for yy in 1..logical_h - 1 {
+            for xx in 1..logical_w - 1 {
+                let p = yy * logical_w + xx;
+                if [p - 1, p + 1, p - logical_w, p + logical_w]
+                    .iter()
+                    .any(|&q| mask[p] != mask[q])
+                {
+                    distance[p] = 0;
                 }
             }
-            // Manhattan distance to the opposite material: beaches and shallows
-            // stay on their own side of the exact polygon silhouette.
-            let mut distance = vec![1000_i32; w * h];
-            for yy in 1..h - 1 {
-                for xx in 1..w - 1 {
-                    let p = yy * w + xx;
-                    if [p - 1, p + 1, p - w, p + w]
-                        .iter()
-                        .any(|&q| mask[p] != mask[q])
-                    {
-                        distance[p] = 0;
-                    }
-                }
+        }
+        for yy in 1..logical_h {
+            for xx in 1..logical_w {
+                let p = yy * logical_w + xx;
+                distance[p] = distance[p]
+                    .min(distance[p - 1] + 1)
+                    .min(distance[p - logical_w] + 1);
             }
-            for yy in 1..h {
-                for xx in 1..w {
-                    let p = yy * w + xx;
-                    distance[p] = distance[p]
-                        .min(distance[p - 1] + 1)
-                        .min(distance[p - w] + 1);
-                }
+        }
+        for yy in (0..logical_h - 1).rev() {
+            for xx in (0..logical_w - 1).rev() {
+                let p = yy * logical_w + xx;
+                distance[p] = distance[p]
+                    .min(distance[p + 1] + 1)
+                    .min(distance[p + logical_w] + 1);
             }
-            for yy in (0..h - 1).rev() {
-                for xx in (0..w - 1).rev() {
-                    let p = yy * w + xx;
-                    distance[p] = distance[p]
-                        .min(distance[p + 1] + 1)
-                        .min(distance[p + w] + 1);
-                }
-            }
-            let mut fb = Framebuffer::new(w as u32, h as u32);
-            for yy in 0..h {
-                for xx in 0..w {
-                    let p = yy * w + xx;
-                    let d = distance[p];
-                    let wx = origin[0] + xx as i32;
-                    let wy = origin[1] + yy as i32;
-                    let g = grain(wx / 3, wy / 2);
-                    let g2 = grain(wx / 9 + 31, wy / 7 + 17);
-                    let color = if mask[p] {
-                        if d < 2 {
-                            Pixel::rgb(238, 222, 163)
-                        } else if d < 6 + (g % 4) as i32 {
-                            Pixel::rgb(211 + (g % 13) as u8, 191 + (g % 12) as u8, 124)
-                        } else if (wx / 13 + wy / 19 + (g2 % 4) as i32).rem_euclid(7) == 0 {
-                            Pixel::rgb(120, 157, 68)
-                        } else if g2 % 11 < 2 {
-                            Pixel::rgb(63, 108, 52)
-                        } else if g % 7 < 2 {
-                            Pixel::rgb(77, 124, 56)
-                        } else {
-                            Pixel::rgb(93, 139, 59)
-                        }
-                    } else if d == 0 {
-                        FOAM
-                    } else if d <= 2 + (g % 3) as i32 {
-                        Pixel::rgb(35, 147, 143)
-                    } else if d <= 6 + (g % 4) as i32 {
-                        Pixel::rgb(22, 112, 126)
-                    } else if d <= 10 + (g % 5) as i32 {
-                        Pixel::rgb(16, 85, 109)
+        }
+
+        let phys_w = ((w as f32 + 32.0) * scale).ceil().max(1.0) as u32;
+        let phys_h = ((h as f32 + 32.0) * scale).ceil().max(1.0) as u32;
+        let mut framebuffer = Framebuffer::new(phys_w, phys_h);
+        for yy in 0..phys_h {
+            for xx in 0..phys_w {
+                let lx = ((xx as f32 / scale).floor() as usize).min(logical_w - 1);
+                let ly = ((yy as f32 / scale).floor() as usize).min(logical_h - 1);
+                let p = ly * logical_w + lx;
+                let d = distance[p];
+                let wx = origin[0] + lx as i32;
+                let wy = origin[1] + ly as i32;
+                let phys_x = ((origin[0] as f32 * scale).round() as i32) + xx as i32;
+                let phys_y = ((origin[1] as f32 * scale).round() as i32) + yy as i32;
+                let g = grain(phys_x / 3, phys_y / 2);
+                let g2 = grain(phys_x / 9 + 31, phys_y / 7 + 17);
+                let color = if mask[p] {
+                    if d < 2 {
+                        Pixel::rgb(238, 222, 163)
+                    } else if d < 6 + (g % 4) as i32 {
+                        Pixel::rgb(211 + (g % 13) as u8, 191 + (g % 12) as u8, 124)
+                    } else if (wx / 13 + wy / 19 + (g2 % 4) as i32).rem_euclid(7) == 0 {
+                        Pixel::rgb(120, 157, 68)
+                    } else if g2 % 11 < 2 {
+                        Pixel::rgb(63, 108, 52)
+                    } else if g % 7 < 2 {
+                        Pixel::rgb(77, 124, 56)
                     } else {
-                        Pixel::rgba(0, 0, 0, 0)
-                    };
-                    fb.draw(xx as i32, yy as i32, color);
-                }
+                        Pixel::rgb(93, 139, 59)
+                    }
+                } else if d == 0 {
+                    FOAM
+                } else if d <= 2 + (g % 3) as i32 {
+                    Pixel::rgb(35, 147, 143)
+                } else if d <= 6 + (g % 4) as i32 {
+                    Pixel::rgb(22, 112, 126)
+                } else if d <= 10 + (g % 5) as i32 {
+                    Pixel::rgb(16, 85, 109)
+                } else {
+                    Pixel::rgba(0, 0, 0, 0)
+                };
+                framebuffer.draw(xx as i32, yy as i32, color);
             }
-            // Inland rock outcrops. Every decorative footprint is checked against
-            // land; no floating trees or visually solid rock outside collisions.
+        }
+        {
+            let mut view = View::nested(&mut framebuffer, scale, origin);
+            let footprint_fits = |lx: i32, ly: i32, half: i32| -> bool {
+                (-half..=half).all(|dy| {
+                    (-half..=half).all(|dx| {
+                        let xx = lx + dx;
+                        let yy = ly + dy;
+                        xx >= 0
+                            && yy >= 0
+                            && (xx as usize) < logical_w
+                            && (yy as usize) < logical_h
+                            && mask[yy as usize * logical_w + xx as usize]
+                    })
+                })
+            };
+            // Inland rock outcrops and themed details. Every decorative
+            // footprint is checked against land; no floating trees or rock
+            // outside collisions.
             for k in 0..45 {
                 let g = grain(k, i as i32 + 11);
-                let tx = 18 + (g % (w as u32 - 36)) as i32;
-                let ty = 22 + ((g >> 12) % (h as u32 - 44)) as i32;
+                let local_x = 18 + (g % (logical_w as u32 - 36)) as i32;
+                let local_y = 22 + ((g >> 12) % (logical_h as u32 - 44)) as i32;
                 let on_land = [[-14, -15], [14, -15], [-14, 14], [14, 14], [0, 0]]
                     .iter()
                     .all(|[dx, dy]| {
-                        let xx = tx + dx;
-                        let yy = ty + dy;
-                        mask[yy as usize * w + xx as usize]
-                            && distance[yy as usize * w + xx as usize] > 8
+                        let xx = local_x + dx;
+                        let yy = local_y + dy;
+                        mask[yy as usize * logical_w + xx as usize]
+                            && distance[yy as usize * logical_w + xx as usize] > 8
                     });
                 if !on_land {
                     continue;
                 }
+                let tx = origin[0] + local_x;
+                let ty = origin[1] + local_y;
                 if k % 4 == 0 {
                     for row in 0..14 {
-                        fb.draw_line(
+                        view.draw_line(
                             tx - row / 2,
                             ty - row,
                             tx + row / 2 + 3,
@@ -325,38 +714,102 @@ fn island_art() -> &'static [IslandArt; 4] {
                             Pixel::rgb(103, 101, 76),
                         );
                     }
-                    fb.draw_line(tx, ty - 13, tx - 5, ty, Pixel::rgb(183, 164, 113));
-                    fb.draw_line(tx + 1, ty - 11, tx + 5, ty - 1, Pixel::rgb(74, 86, 68));
-                } else if k % 5 == 1 {
-                    match i {
-                        0 => sugar_canes(&mut fb, tx, ty),
-                        1 => timber_stack(&mut fb, tx, ty),
-                        _ => forge_mark(&mut fb, tx, ty),
-                    }
+                    view.draw_line(tx, ty - 13, tx - 5, ty, Pixel::rgb(183, 164, 113));
+                    view.draw_line(tx + 1, ty - 11, tx + 5, ty - 1, Pixel::rgb(74, 86, 68));
                 } else {
-                    palm(&mut fb, tx, ty);
+                    let atlas_choice = match k % 9 {
+                        1 => Some((0, 20)),
+                        4 => Some((1, 20)),
+                        7 => Some((2, 18)),
+                        _ => None,
+                    };
+                    if let Some((cell, size)) = atlas_choice
+                        && footprint_fits(local_x, local_y, size / 2)
+                        && let Some(atlas) = world_atlas()
+                    {
+                        view.draw_image_region_fit_logical(
+                            atlas,
+                            WORLD_CELLS[cell],
+                            Rect {
+                                x: tx - size / 2,
+                                y: ty - size / 2,
+                                width: size as u32,
+                                height: size as u32,
+                            },
+                            ImageFit::Contain,
+                            ImageFilter::Linear,
+                        );
+                        continue;
+                    }
+                    if k % 5 == 1 {
+                        match i {
+                            0 => sugar_canes(&mut view, tx, ty),
+                            1 => timber_stack(&mut view, tx, ty),
+                            _ => forge_mark(&mut view, tx, ty),
+                        }
+                    } else {
+                        palm(&mut view, tx, ty);
+                    }
                 }
+            }
+            if i == 1
+                && footprint_fits(1132 - origin[0], 232 - origin[1], 8)
+                && let Some(atlas) = world_atlas()
+            {
+                view.draw_image_region_fit_logical(
+                    atlas,
+                    WORLD_CELLS[5],
+                    Rect {
+                        x: 1132 - 8,
+                        y: 232 - 10,
+                        width: 16,
+                        height: 20,
+                    },
+                    ImageFit::Contain,
+                    ImageFilter::Linear,
+                );
             }
             if i < TOWNS.len() {
-                for &(x, y, tower) in &TOWNS[i] {
-                    building(&mut fb, x - origin[0], y - origin[1], tower);
+                let center_x = (TOWNS[i][0].0 + TOWNS[i][1].0 + TOWNS[i][2].0) / 3;
+                let center_y = (TOWNS[i][0].1 + TOWNS[i][1].1 + TOWNS[i][2].1) / 3;
+                let local_cx = center_x - origin[0];
+                let local_cy = center_y - origin[1];
+                if footprint_fits(local_cx, local_cy, 12)
+                    && let Some(atlas) = world_atlas()
+                {
+                    view.draw_image_region_fit_logical(
+                        atlas,
+                        WORLD_CELLS[3],
+                        Rect {
+                            x: center_x - 14,
+                            y: center_y - 16,
+                            width: 28,
+                            height: 30,
+                        },
+                        ImageFit::Contain,
+                        ImageFilter::Linear,
+                    );
+                } else {
+                    for &(x, y, tower) in &TOWNS[i] {
+                        building(&mut view, x, y, tower);
+                    }
                 }
             }
-            IslandArt {
-                image: Image::from_rgba8(w as u32, h as u32, fb.as_rgba8().to_vec())
-                    .expect("fixed island image"),
-                origin,
-            }
-        })
+        }
+        IslandArt {
+            image: Image::from_rgba8(phys_w, phys_h, framebuffer.as_rgba8().to_vec())
+                .expect("fixed island image"),
+            origin,
+        }
     })
 }
 
-fn ocean(fb: &mut Framebuffer, cx: i32, cy: i32, sea_h: i32, ticks: u64) {
+fn ocean(fb: &mut View, cx: i32, cy: i32, sea_h: i32, ticks: u64) {
     fb.clear(SEA);
     let phase = (ticks / 8) as i32;
     // Jittered, world-anchored streaks, with independent phases and lengths.
     for gy in (cy - 40).div_euclid(31)..=(cy + sea_h + 40).div_euclid(31) {
-        for gx in (cx - 50).div_euclid(43)..=(cx + fb.width() as i32 + 50).div_euclid(43) {
+        for gx in (cx - 50).div_euclid(43)..=(cx + fb.width() + 50).div_euclid(43) {
             let g = grain(gx, gy);
             let x = gx * 43 + (g % 29) as i32 - cx;
             let y = gy * 31 + ((g >> 8) % 23) as i32 - cy;
@@ -398,7 +851,7 @@ fn ocean(fb: &mut Framebuffer, cx: i32, cy: i32, sea_h: i32, ticks: u64) {
     }
 }
 
-fn building(fb: &mut Framebuffer, x: i32, y: i32, tower: bool) {
+fn building(fb: &mut View, x: i32, y: i32, tower: bool) {
     let h = if tower { 24 } else { 12 };
     fb.fill_rect(x + 3, y + 4, 17, h + 2, Pixel::rgb(53, 88, 57));
     fb.fill_rect(x, y, 16, h, Pixel::rgb(229, 211, 166));
@@ -416,7 +869,7 @@ fn building(fb: &mut Framebuffer, x: i32, y: i32, tower: bool) {
             },
         );
     }
-    fb.fill_rect(x + 6, y + h as i32 - 6, 4, 6, WOOD);
+    fb.fill_rect(x + 6, y + h - 6, 4, 6, WOOD);
     fb.fill_rect(x + 2, y + 3, 3, 3, INK);
     fb.draw(x + 2, y + 3, GOLD);
     if tower {
@@ -426,12 +879,12 @@ fn building(fb: &mut Framebuffer, x: i32, y: i32, tower: bool) {
     }
 }
 
-fn ports(fb: &mut Framebuffer, cx: i32, cy: i32, sea_h: i32, ticks: u64) {
+fn ports(fb: &mut View, cx: i32, cy: i32, sea_h: i32, ticks: u64) {
     // Original clusters placed on land; piers are navigation markers, as in P1.
     for (i, port) in PORTS.iter().enumerate() {
         let x = port.position[0] as i32 - cx;
         let y = port.position[1] as i32 - cy;
-        if x < -120 || x > fb.width() as i32 + 120 || y < -100 || y > sea_h + 100 {
+        if x < -120 || x > fb.width() + 120 || y < -100 || y > sea_h + 100 {
             continue;
         }
         match i {
@@ -462,7 +915,7 @@ fn ports(fb: &mut Framebuffer, cx: i32, cy: i32, sea_h: i32, ticks: u64) {
                 let age = (ticks / 6 + puff * 5) % 15;
                 let px = tx - cx + age as i32 / 4;
                 let py = ty - cy - 12 - age as i32;
-                if (0..fb.width() as i32).contains(&px) && (0..sea_h).contains(&py) {
+                if (0..fb.width()).contains(&px) && (0..sea_h).contains(&py) {
                     fb.draw(
                         px,
                         py,
@@ -498,7 +951,7 @@ fn ports(fb: &mut Framebuffer, cx: i32, cy: i32, sea_h: i32, ticks: u64) {
             label_outlined(
                 &mut faces.title,
                 fb,
-                (x - name_w / 2).clamp(4, fb.width() as i32 - name_w - 4),
+                (x - name_w / 2).clamp(4, fb.width() - name_w - 4),
                 y + 25,
                 port.name,
                 13.0,
@@ -508,7 +961,7 @@ fn ports(fb: &mut Framebuffer, cx: i32, cy: i32, sea_h: i32, ticks: u64) {
             label_outlined(
                 &mut faces.data,
                 fb,
-                (x - title_w / 2).clamp(4, fb.width() as i32 - title_w - 4),
+                (x - title_w / 2).clamp(4, fb.width() - title_w - 4),
                 y + 43,
                 port.title,
                 9.0,
@@ -518,12 +971,12 @@ fn ports(fb: &mut Framebuffer, cx: i32, cy: i32, sea_h: i32, ticks: u64) {
     }
 }
 
-fn sea_sites(fb: &mut Framebuffer, app: &App, cx: i32, cy: i32, sea_h: i32) {
+fn sea_sites(fb: &mut View, app: &App, cx: i32, cy: i32, sea_h: i32) {
     let ticks = app.sim.ticks;
     for (index, site) in SEA_SITES.iter().enumerate() {
         let x = site.position[0] as i32 - cx;
         let y = site.position[1] as i32 - cy;
-        if x < -40 || x > fb.width() as i32 + 40 || y < -30 || y > sea_h + 30 {
+        if x < -40 || x > fb.width() + 40 || y < -30 || y > sea_h + 30 {
             continue;
         }
         let discovered = app.site_discovered(index);
@@ -563,7 +1016,7 @@ fn sea_sites(fb: &mut Framebuffer, app: &App, cx: i32, cy: i32, sea_h: i32) {
             label_outlined(
                 &mut faces.story,
                 fb,
-                (x - site_w / 2).clamp(4, fb.width() as i32 - site_w - 4),
+                (x - site_w / 2).clamp(4, fb.width() - site_w - 4),
                 y - 27,
                 site.name,
                 14.0,
@@ -579,8 +1032,8 @@ fn sea_sites(fb: &mut Framebuffer, app: &App, cx: i32, cy: i32, sea_h: i32) {
     }
 }
 
-fn port_edge_markers(fb: &mut Framebuffer, app: &App, cx: i32, cy: i32, sea_h: i32) {
-    let w = fb.width() as i32;
+fn port_edge_markers(fb: &mut View, app: &App, cx: i32, cy: i32, sea_h: i32) {
+    let w = fb.width();
     for port in PORTS {
         let sx = port.position[0] as i32 - cx;
         let sy = port.position[1] as i32 - cy;
@@ -595,8 +1048,8 @@ fn port_edge_markers(fb: &mut Framebuffer, app: &App, cx: i32, cy: i32, sea_h: i
         let tw = typography::width(&mut faces.data, &text, 11.0);
         let bx = (sx - tw / 2 - 7).clamp(4, w - tw - 18);
         let by = (sy - 8).clamp(70, sea_h - 24);
-        fb.fill_rect(bx, by, tw as u32 + 14, 17, INK);
-        fb.draw_rect(bx, by, tw as u32 + 14, 17, GOLD);
+        fb.fill_rect(bx, by, tw + 14, 17, INK);
+        fb.draw_rect(bx, by, tw + 14, 17, GOLD);
         let dir_x = if sx < 0 {
             -1
         } else if sx > w {
@@ -628,11 +1081,11 @@ fn port_edge_markers(fb: &mut Framebuffer, app: &App, cx: i32, cy: i32, sea_h: i
                 GOLD,
             );
         }
-        typography::draw_left(&mut faces.data, fb, &text, bx + 7, by + 2, 11.0, PAPER);
+        fb.draw_text_left(&mut faces.data, &text, bx + 7, by + 2, 11.0, PAPER);
     }
 }
 
-fn wake(fb: &mut Framebuffer, app: &App, cx: i32, cy: i32) {
+fn wake(fb: &mut View, app: &App, cx: i32, cy: i32) {
     for &(p, tick, heading) in &app.wake {
         let age = app.sim.ticks - tick;
         let x = (p[0] / SCALE) as i32 - cx;
@@ -660,7 +1113,7 @@ fn wake(fb: &mut Framebuffer, app: &App, cx: i32, cy: i32) {
     }
 }
 
-fn compass(fb: &mut Framebuffer, x: i32, y: i32, heading: u8) {
+fn compass(fb: &mut View, font: &mut OutlineFont, x: i32, y: i32, heading: u8) {
     fb.fill_circle(x, y, 27, INK);
     fb.draw_circle(x, y, 26, GOLD);
     fb.draw_circle(x, y, 23, Pixel::rgb(71, 87, 78));
@@ -674,10 +1127,10 @@ fn compass(fb: &mut Framebuffer, x: i32, y: i32, heading: u8) {
             GOLD,
         );
     }
-    fb.draw_text(x - 2, y - 20, "N", PAPER);
-    fb.draw_text(x - 2, y + 14, "S", MUTED);
-    fb.draw_text(x + 15, y - 3, "E", MUTED);
-    fb.draw_text(x - 20, y - 3, "O", MUTED);
+    fb.draw_text_center(font, "N", x, y - 25, 8.0, PAPER);
+    fb.draw_text_center(font, "S", x, y + 14, 8.0, MUTED);
+    fb.draw_text_center(font, "E", x + 19, y - 4, 8.0, MUTED);
+    fb.draw_text_center(font, "O", x - 19, y - 4, 8.0, MUTED);
     let [dx, dy] = HEADINGS[usize::from(heading)];
     let ex = x + (dx * 13 / SCALE) as i32;
     let ey = y + (dy * 13 / SCALE) as i32;
@@ -733,7 +1186,7 @@ fn voyage_step(app: &App) -> String {
     }
 }
 
-fn voyage_panel(fb: &mut Framebuffer, app: &App) {
+fn voyage_panel(fb: &mut View, app: &App) {
     let complete = matches!(app.first_voyage(), FirstVoyage::Complete { .. });
     let mut faces = typefaces();
     fb.fill_rect(12, 8, 420, 62, INK);
@@ -751,11 +1204,11 @@ fn voyage_panel(fb: &mut Framebuffer, app: &App) {
         17.0,
         GOLD,
     );
-    typography::draw_left(&mut faces.story, fb, &voyage_hint(app), 22, 32, 15.0, PAPER);
-    typography::draw_left(&mut faces.data, fb, &voyage_step(app), 22, 50, 9.5, MUTED);
+    fb.draw_text_left(&mut faces.story, &voyage_hint(app), 22, 32, 15.0, PAPER);
+    fb.draw_text_left(&mut faces.data, &voyage_step(app), 22, 50, 9.5, MUTED);
 }
 
-fn notice_banner(fb: &mut Framebuffer, app: &App) {
+fn notice_banner(fb: &mut View, app: &App) {
     let Some(notice) = &app.notice else {
         return;
     };
@@ -764,12 +1217,12 @@ fn notice_banner(fb: &mut Framebuffer, app: &App) {
         return;
     }
     let width = 490;
-    let x = fb.width() as i32 - width - 12;
+    let x = fb.width() - width - 12;
     let y = 8;
     let mut faces = typefaces();
-    fb.fill_rect(x, y, width as u32, 62, INK);
-    fb.draw_rect(x, y, width as u32, 62, GOLD);
-    fb.fill_rect(x + 1, y + 1, (width - 2) as u32, 2, Pixel::rgb(57, 76, 73));
+    fb.fill_rect(x, y, width, 62, INK);
+    fb.draw_rect(x, y, width, 62, GOLD);
+    fb.fill_rect(x + 1, y + 1, width - 2, 2, Pixel::rgb(57, 76, 73));
     label_outlined(
         &mut faces.title,
         fb,
@@ -779,25 +1232,16 @@ fn notice_banner(fb: &mut Framebuffer, app: &App) {
         17.0,
         GOLD,
     );
-    typography::draw_left(
-        &mut faces.story,
-        fb,
-        &notice.text,
-        x + 12,
-        y + 30,
-        15.0,
-        PAPER,
-    );
-    typography::draw_left(
+    fb.draw_text_left(&mut faces.story, &notice.text, x + 12, y + 30, 15.0, PAPER);
+    fb.draw_text_left(
         &mut faces.data,
-        fb,
         "H : journal de bord",
         x + 12,
         y + 48,
         9.5,
         MUTED,
     );
-    let progress = (notice.remaining_ms.min(NOTICE_MS) * 90 / NOTICE_MS) as u32;
+    let progress = (notice.remaining_ms.min(NOTICE_MS) * 90 / NOTICE_MS) as i32;
     fb.fill_rect(x + width - 102, y + 13, 90, 4, PANEL);
     fb.fill_rect(x + width - 102, y + 13, progress, 4, GOLD);
 }
@@ -805,50 +1249,81 @@ fn notice_banner(fb: &mut Framebuffer, app: &App) {
 const PORT_ART_WIDTH: u32 = 192;
 const PORT_ART_HEIGHT: u32 = 108;
 
-fn port_brise_art() -> Option<&'static Image> {
-    static ART: OnceLock<Option<Image>> = OnceLock::new();
-    ART.get_or_init(|| {
-        let source = Image::decode_png(include_bytes!("../assets/art/port-brise.png")).ok()?;
-        if source.width() == PORT_ART_WIDTH && source.height() == PORT_ART_HEIGHT {
-            return Some(source);
-        }
-        let mut scaled = Framebuffer::new(PORT_ART_WIDTH, PORT_ART_HEIGHT);
-        scaled.clear(Pixel::TRANSPARENT);
-        scaled.draw_image_fit(
-            &source,
-            Rect {
-                x: 0,
-                y: 0,
-                width: PORT_ART_WIDTH,
-                height: PORT_ART_HEIGHT,
-            },
-            ImageFit::Contain,
-            ImageFilter::Linear,
-        );
-        Image::from_rgba8(PORT_ART_WIDTH, PORT_ART_HEIGHT, scaled.as_rgba8().to_vec()).ok()
+fn port_source(port: usize) -> Option<&'static Image> {
+    static BRISE: OnceLock<Option<Image>> = OnceLock::new();
+    static PHARE: OnceLock<Option<Image>> = OnceLock::new();
+    static ANSE: OnceLock<Option<Image>> = OnceLock::new();
+    let slot = match port {
+        0 => &BRISE,
+        1 => &PHARE,
+        _ => &ANSE,
+    };
+    slot.get_or_init(|| {
+        let bytes: &[u8] = match port {
+            0 => include_bytes!("../assets/art/port-brise.png"),
+            1 => include_bytes!("../assets/art/port-phare.png"),
+            _ => include_bytes!("../assets/art/port-anse.png"),
+        };
+        Image::decode_png(bytes).ok()
     })
     .as_ref()
 }
 
-fn port_welcome(fb: &mut Framebuffer, app: &App) {
-    if app.docked_port() != Some(0) {
-        return;
-    }
-    let Some(image) = port_brise_art() else {
+fn with_port_art<R>(
+    port: usize,
+    width: u32,
+    height: u32,
+    draw: impl FnOnce(&Image) -> R,
+) -> Option<R> {
+    static CACHE: OnceLock<PortArtCache> = OnceLock::new();
+    let source = port_source(port)?;
+    let mut cache = CACHE
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let image = cache.entry((port, width, height)).or_insert_with(|| {
+        let mut scaled = Framebuffer::new(width, height);
+        scaled.clear(Pixel::TRANSPARENT);
+        scaled.draw_image_fit(
+            source,
+            Rect {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            },
+            ImageFit::Contain,
+            ImageFilter::Linear,
+        );
+        Image::from_rgba8(width, height, scaled.as_rgba8().to_vec()).expect("scaled port art")
+    });
+    Some(draw(image))
+}
+
+fn port_welcome(fb: &mut View, app: &App) {
+    let Some(port) = app.docked_port() else {
         return;
     };
-    let width = image.width() as i32;
-    let height = image.height() as i32;
-    let x = (fb.width() as i32 - width) / 2 + 12;
+    let width = PORT_ART_WIDTH as i32;
+    let height = PORT_ART_HEIGHT as i32;
+    let x = (fb.width() - width) / 2 + 12;
     let y = 170;
+    let phys_w = ((width as f32 * fb.scale()).round() as u32).max(1);
+    let phys_h = ((height as f32 * fb.scale()).round() as u32).max(1);
     let mut faces = typefaces();
-    fb.fill_rect(x - 4, y - 4, (width + 8) as u32, (height + 24) as u32, INK);
-    fb.draw_rect(x - 4, y - 4, (width + 8) as u32, (height + 24) as u32, GOLD);
-    fb.draw_image(x, y, image);
-    typography::draw_center(
+    fb.fill_rect(x - 4, y - 4, width + 8, height + 24, INK);
+    fb.draw_rect(x - 4, y - 4, width + 8, height + 24, GOLD);
+    let _ = with_port_art(port, phys_w, phys_h, |image| {
+        fb.draw_image_logical(x, y, image);
+    });
+    let label = match port {
+        0 => "Port-Brise - Accueil à quai",
+        1 => "Port-Phare - Accueil à quai",
+        _ => "Port-Anse - Accueil à quai",
+    };
+    fb.draw_text_center(
         &mut faces.title,
-        fb,
-        "Port-Brise - Accueil à quai",
+        label,
         x + width / 2,
         y + height + 4,
         12.0,
@@ -856,60 +1331,48 @@ fn port_welcome(fb: &mut Framebuffer, app: &App) {
     );
 }
 
-fn hud(fb: &mut Framebuffer, app: &App) {
-    let w = fb.width() as i32;
-    let y = fb.height() as i32 - HUD_HEIGHT as i32;
+fn hud(fb: &mut View, app: &App) {
+    let w = fb.width();
+    let y = fb.height() - HUD_HEIGHT as i32;
     let sim = &app.sim;
     let mut faces = typefaces();
-    fb.fill_rect(0, y, fb.width(), HUD_HEIGHT, INK);
+    fb.fill_rect(0, y, fb.width(), HUD_HEIGHT as i32, INK);
     fb.draw_line(0, y, w - 1, y, GOLD);
     fb.draw_line(0, y + 2, w - 1, y + 2, WOOD);
     let sections = [14, 145, 295, 470, 650];
     for x in sections.iter().skip(1) {
         fb.draw_line(*x - 14, y + 11, *x - 14, y + 49, Pixel::rgb(57, 76, 73));
     }
-    typography::draw_left(&mut faces.data, fb, "CAP", 14, y + 8, 10.0, MUTED);
-    typography::draw_left(
+    fb.draw_text_left(&mut faces.data, "CAP", 14, y + 8, 10.0, MUTED);
+    fb.draw_text_left(
         &mut faces.data,
-        fb,
         HEADING_NAMES[usize::from(sim.heading)],
         14,
         y + 22,
         25.0,
         PAPER,
     );
-    typography::draw_left(
+    fb.draw_text_left(&mut faces.data, "VITESSE / u/s", 145, y + 8, 10.0, MUTED);
+    fb.draw_text_left(
         &mut faces.data,
-        fb,
-        "VITESSE / u/s",
-        145,
-        y + 8,
-        10.0,
-        MUTED,
-    );
-    typography::draw_left(
-        &mut faces.data,
-        fb,
         &format!("{:.1}", sim.effective_speed as f32 / 100.0),
         145,
         y + 22,
         25.0,
         PAPER,
     );
-    typography::draw_left(&mut faces.data, fb, "VOILURE", 295, y + 8, 10.0, MUTED);
-    typography::draw_left(
+    fb.draw_text_left(&mut faces.data, "VOILURE", 295, y + 8, 10.0, MUTED);
+    fb.draw_text_left(
         &mut faces.data,
-        fb,
         if sim.sails { "Hissée" } else { "Baissée" },
         295,
         y + 23,
         21.0,
         PAPER,
     );
-    typography::draw_left(&mut faces.data, fb, "VENT VERS", 470, y + 8, 10.0, MUTED);
-    typography::draw_left(
+    fb.draw_text_left(&mut faces.data, "VENT VERS", 470, y + 8, 10.0, MUTED);
+    fb.draw_text_left(
         &mut faces.data,
-        fb,
         &format!(
             "{}  F{}",
             HEADING_NAMES[usize::from(sim.wind.heading)],
@@ -952,19 +1415,17 @@ fn hud(fb: &mut Framebuffer, app: &App) {
         .enumerate()
         .max_by_key(|(_, h)| h[0] * delta[0] + h[1] * delta[1])
         .map_or(0, |(i, _)| i);
-    typography::draw_left(&mut faces.data, fb, "PORT PROCHE", 650, y + 8, 10.0, MUTED);
-    typography::draw_left(
+    fb.draw_text_left(&mut faces.data, "PORT PROCHE", 650, y + 8, 10.0, MUTED);
+    fb.draw_text_left(
         &mut faces.title,
-        fb,
         PORTS[nearest].name,
         650,
         y + 20,
         15.0,
         PAPER,
     );
-    typography::draw_left(
+    fb.draw_text_left(
         &mut faces.data,
-        fb,
         &format!(
             "{}  {} u",
             if dist == 0 {
@@ -979,7 +1440,7 @@ fn hud(fb: &mut Framebuffer, app: &App) {
         12.0,
         GOLD,
     );
-    compass(fb, w - 43, y + 31, sim.wind.heading);
+    compass(fb, &mut faces.data, w - 43, y + 31, sim.wind.heading);
     let status = if app.chart_open {
         "Carte - navigation suspendue".to_owned()
     } else if app.paused {
@@ -1007,9 +1468,8 @@ fn hud(fb: &mut Framebuffer, app: &App) {
         && app.docked_port().is_some()
     {
         fb.fill_rect(10, y + 50, 618, 23, GOLD);
-        typography::draw_left(
+        fb.draw_text_left(
             &mut faces.data,
-            fb,
             &format!(
                 "{} : ouvrir le marché",
                 app.controls.action_short_label(INTERACT)
@@ -1020,11 +1480,10 @@ fn hud(fb: &mut Framebuffer, app: &App) {
             INK,
         );
     } else {
-        typography::draw_left(&mut faces.data, fb, &status, 14, y + 54, 14.0, GOLD);
+        fb.draw_text_left(&mut faces.data, &status, 14, y + 54, 14.0, GOLD);
     }
-    typography::draw_left(
+    fb.draw_text_left(
         &mut faces.data,
-        fb,
         &format!(
             "OR {}   CALE {}/{}   JOUR {}",
             app.economy.cash(),
@@ -1049,10 +1508,9 @@ fn hud(fb: &mut Framebuffer, app: &App) {
         app.controls.primary_label(JOURNAL),
         app.controls.primary_label(SOUND)
     );
-    typography::draw_left(&mut faces.data, fb, &command_line, 14, y + 73, 10.5, PAPER);
-    typography::draw_left(
+    fb.draw_text_left(&mut faces.data, &command_line, 14, y + 73, 10.5, PAPER);
+    fb.draw_text_left(
         &mut faces.data,
-        fb,
         &format!(
             "Manette : {} {} barre  {} {} voiles  {} pause",
             app.controls.binding_text(0, 1),
@@ -1071,15 +1529,15 @@ fn hud(fb: &mut Framebuffer, app: &App) {
 const CHART_W: u32 = 633;
 const CHART_H: u32 = 396;
 
-fn chart_land_at(x: u32, y: u32) -> bool {
-    let wx = i64::from(x) * WORLD[0] / i64::from(CHART_W);
-    let wy = i64::from(y) * WORLD[1] / i64::from(CHART_H);
+fn chart_land_at(x: u32, y: u32, width: u32, height: u32) -> bool {
+    let wx = i64::from(x) * WORLD[0] / i64::from(width);
+    let wy = i64::from(y) * WORLD[1] / i64::from(height);
     land_contains([wx, wy])
 }
 
-fn compass_rose(fb: &mut Framebuffer, x: i32, y: i32, radius: u32) {
-    fb.draw_circle(x, y, radius, SEPIA);
-    fb.draw_circle(x, y, radius / 2, SEPIA_LIGHT);
+fn compass_rose(fb: &mut View, x: i32, y: i32, radius: u32) {
+    fb.draw_circle(x, y, radius as i32, SEPIA);
+    fb.draw_circle(x, y, (radius / 2) as i32, SEPIA_LIGHT);
     for index in 0..16 {
         let angle = std::f32::consts::TAU * index as f32 / 16.0;
         let length = if index % 4 == 0 {
@@ -1107,77 +1565,96 @@ fn compass_rose(fb: &mut Framebuffer, x: i32, y: i32, radius: u32) {
     fb.fill_circle(x, y, 3, GOLD);
 }
 
-fn chart_art() -> &'static Image {
-    static ART: OnceLock<Image> = OnceLock::new();
-    ART.get_or_init(|| {
-        let mut fb = Framebuffer::new(CHART_W, CHART_H);
-        fb.clear(Pixel::rgb(232, 216, 176));
-        for yy in 0..CHART_H as i32 {
-            for xx in 0..CHART_W as i32 {
-                let g = grain(xx / 5, yy / 4);
-                if g.is_multiple_of(37) {
-                    fb.draw(xx, yy, Pixel::rgb(223, 205, 162));
-                } else if g.is_multiple_of(53) {
-                    fb.draw(xx, yy, Pixel::rgb(238, 224, 186));
-                }
+fn build_chart_art(width: u32, height: u32) -> Image {
+    let mut fb = Framebuffer::new(width, height);
+    fb.clear(Pixel::rgb(232, 216, 176));
+    for yy in 0..height as i32 {
+        for xx in 0..width as i32 {
+            let g = grain(xx / 5, yy / 4);
+            if g.is_multiple_of(37) {
+                fb.draw(xx, yy, Pixel::rgb(223, 205, 162));
+            } else if g.is_multiple_of(53) {
+                fb.draw(xx, yy, Pixel::rgb(238, 224, 186));
             }
         }
-        for step in 0..16 {
-            let angle = std::f32::consts::TAU * step as f32 / 16.0;
-            let cx = CHART_W as i32 / 2;
-            let cy = CHART_H as i32 / 2;
-            fb.draw_line(
-                cx,
-                cy,
-                cx + (angle.cos() * 900.0) as i32,
-                cy + (angle.sin() * 900.0) as i32,
-                Pixel::rgb(199, 177, 132),
-            );
-        }
-        for x in (0..CHART_W as i32).step_by(64) {
-            fb.draw_line(x, 0, x, CHART_H as i32 - 1, Pixel::rgb(204, 184, 142));
-        }
-        for y in (0..CHART_H as i32).step_by(40) {
-            fb.draw_line(0, y, CHART_W as i32 - 1, y, Pixel::rgb(204, 184, 142));
-        }
-        for yy in 0..CHART_H {
-            for xx in 0..CHART_W {
-                if chart_land_at(xx, yy) {
-                    let g = grain((xx / 3) as i32, (yy / 3) as i32);
-                    let color = if g % 11 < 2 {
-                        Pixel::rgb(190, 169, 116)
-                    } else if g % 7 < 2 {
-                        Pixel::rgb(214, 195, 147)
-                    } else {
-                        Pixel::rgb(205, 185, 134)
-                    };
-                    fb.draw(xx as i32, yy as i32, color);
-                }
+    }
+    let cx = width as i32 / 2;
+    let cy = height as i32 / 2;
+    for step in 0..16 {
+        let angle = std::f32::consts::TAU * step as f32 / 16.0;
+        fb.draw_line(
+            cx,
+            cy,
+            cx + (angle.cos() * width as f32 * 1.5) as i32,
+            cy + (angle.sin() * height as f32 * 1.5) as i32,
+            Pixel::rgb(199, 177, 132),
+        );
+    }
+    let grid_x = (64 * width / CHART_W).max(1) as i32;
+    let grid_y = (40 * height / CHART_H).max(1) as i32;
+    for x in (0..width as i32).step_by(grid_x as usize) {
+        fb.draw_line(x, 0, x, height as i32 - 1, Pixel::rgb(204, 184, 142));
+    }
+    for y in (0..height as i32).step_by(grid_y as usize) {
+        fb.draw_line(0, y, width as i32 - 1, y, Pixel::rgb(204, 184, 142));
+    }
+    for yy in 0..height {
+        for xx in 0..width {
+            if chart_land_at(xx, yy, width, height) {
+                let g = grain(
+                    (xx / (width / CHART_W).max(1)) as i32,
+                    (yy / (height / CHART_H).max(1)) as i32,
+                );
+                let color = if g % 11 < 2 {
+                    Pixel::rgb(190, 169, 116)
+                } else if g % 7 < 2 {
+                    Pixel::rgb(214, 195, 147)
+                } else {
+                    Pixel::rgb(205, 185, 134)
+                };
+                fb.draw(xx as i32, yy as i32, color);
             }
         }
-        for yy in 1..CHART_H - 1 {
-            for xx in 1..CHART_W - 1 {
-                let here = chart_land_at(xx, yy);
-                let edge = [(xx - 1, yy), (xx + 1, yy), (xx, yy - 1), (xx, yy + 1)]
-                    .iter()
-                    .any(|&(nx, ny)| chart_land_at(nx, ny) != here);
-                if edge {
-                    fb.draw(xx as i32, yy as i32, SEPIA);
-                }
+    }
+    for yy in 1..height - 1 {
+        for xx in 1..width - 1 {
+            let here = chart_land_at(xx, yy, width, height);
+            let edge = [(xx - 1, yy), (xx + 1, yy), (xx, yy - 1), (xx, yy + 1)]
+                .iter()
+                .any(|&(nx, ny)| chart_land_at(nx, ny, width, height) != here);
+            if edge {
+                fb.draw(xx as i32, yy as i32, SEPIA);
             }
         }
-        compass_rose(&mut fb, 168, CHART_H as i32 - 92, 34);
-        fb.fill_circle(CHART_W as i32 / 2, CHART_H as i32 / 2, 3, SEPIA);
-        fb.draw_circle(CHART_W as i32 / 2, CHART_H as i32 / 2, 8, SEPIA_LIGHT);
-        Image::from_rgba8(CHART_W, CHART_H, fb.as_rgba8().to_vec()).expect("fixed chart image")
-    })
+    }
+    {
+        let mut view = View::nested(&mut fb, width as f32 / CHART_W as f32, [0, 0]);
+        let rose_x = 168 * width as i32 / CHART_W as i32;
+        let rose_y = height as i32 - 92 * height as i32 / CHART_H as i32;
+        compass_rose(&mut view, rose_x, rose_y, (34 * width / CHART_W).max(8));
+        view.fill_circle(cx, cy, 3, SEPIA);
+        view.draw_circle(cx, cy, 8, SEPIA_LIGHT);
+    }
+    Image::from_rgba8(width, height, fb.as_rgba8().to_vec()).expect("fixed chart image")
 }
 
-fn chart(fb: &mut Framebuffer, app: &App) {
-    let available_h = fb.height() as i32 - HUD_HEIGHT as i32 - 56;
+fn with_chart_art<R>(width: u32, height: u32, draw: impl FnOnce(&Image) -> R) -> R {
+    static CACHE: OnceLock<Mutex<HashMap<(u32, u32), Image>>> = OnceLock::new();
+    let mut cache = CACHE
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let image = cache
+        .entry((width, height))
+        .or_insert_with(|| build_chart_art(width, height));
+    draw(image)
+}
+
+fn chart(fb: &mut View, app: &App) {
+    let available_h = fb.height() - HUD_HEIGHT as i32 - 56;
     let map_h = available_h.min(560);
     let map_w = map_h * 8 / 5;
-    let ox = (fb.width() as i32 - map_w) / 2;
+    let ox = (fb.width() - map_w) / 2;
     let oy = 38;
     let project = |p: [i64; 2]| {
         [
@@ -1187,26 +1664,15 @@ fn chart(fb: &mut Framebuffer, app: &App) {
     };
     let mut faces = typefaces();
     fb.clear(LEATHER);
-    if map_w as u32 == CHART_W && map_h as u32 == CHART_H {
-        fb.draw_image(ox, oy, chart_art());
-    } else {
-        fb.draw_image_fit(
-            chart_art(),
-            Rect {
-                x: ox,
-                y: oy,
-                width: map_w as u32,
-                height: map_h as u32,
-            },
-            ImageFit::Stretch,
-            ImageFilter::Nearest,
-        );
-    }
-    fb.draw_rect(ox - 2, oy - 2, map_w as u32 + 4, map_h as u32 + 4, GOLD);
-    fb.draw_rect(ox - 1, oy - 1, map_w as u32 + 2, map_h as u32 + 2, SEPIA);
-    typography::draw_left(
+    let phys_w = ((map_w as f32 * fb.scale()).round() as u32).max(1);
+    let phys_h = ((map_h as f32 * fb.scale()).round() as u32).max(1);
+    with_chart_art(phys_w, phys_h, |image| {
+        fb.draw_image_logical(ox, oy, image);
+    });
+    fb.draw_rect(ox - 2, oy - 2, map_w + 4, map_h + 4, GOLD);
+    fb.draw_rect(ox - 1, oy - 1, map_w + 2, map_h + 2, SEPIA);
+    fb.draw_text_left(
         &mut faces.title,
-        fb,
         "Archipel des Trois Vents",
         ox,
         10,
@@ -1215,10 +1681,9 @@ fn chart(fb: &mut Framebuffer, app: &App) {
     );
     let right = "Carte / Pause";
     let rw = typography::width(&mut faces.data, right, 12.0);
-    typography::draw_left(&mut faces.data, fb, right, ox + map_w - rw, 13, 12.0, MUTED);
-    typography::draw_left(
+    fb.draw_text_left(&mut faces.data, right, ox + map_w - rw, 13, 12.0, MUTED);
+    fb.draw_text_left(
         &mut faces.story,
-        fb,
         "Mer des Trois Vents",
         ox + 396,
         oy + 292,
@@ -1231,10 +1696,10 @@ fn chart(fb: &mut Framebuffer, app: &App) {
         if app.site_discovered(index) {
             fb.fill_circle(x, y, 2, SEPIA);
             fb.draw_circle(x, y, 4, GOLD);
-            typography::draw_left(&mut faces.story, fb, site.name, x + 8, y - 6, 12.0, SEPIA);
+            fb.draw_text_left(&mut faces.story, site.name, x + 8, y - 6, 12.0, SEPIA);
         } else {
             fb.draw_circle(x, y, 6, SEPIA);
-            typography::draw_left(&mut faces.data, fb, "?", x - 3, y - 5, 10.0, SEPIA);
+            fb.draw_text_left(&mut faces.data, "?", x - 3, y - 5, 10.0, SEPIA);
         }
     }
     for port in PORTS {
@@ -1242,9 +1707,8 @@ fn chart(fb: &mut Framebuffer, app: &App) {
         fb.fill_circle(x, y, 4, GOLD);
         fb.fill_circle(x, y, 2, BORDEAUX);
         let name_w = typography::width(&mut faces.title, port.name, 12.0);
-        typography::draw_left(
+        fb.draw_text_left(
             &mut faces.title,
-            fb,
             port.name,
             x - name_w / 2,
             y + 8,
@@ -1252,9 +1716,8 @@ fn chart(fb: &mut Framebuffer, app: &App) {
             INK_DARK,
         );
         let title_w = typography::width(&mut faces.data, port.title, 8.0);
-        typography::draw_left(
+        fb.draw_text_left(
             &mut faces.data,
-            fb,
             port.title,
             x - title_w / 2,
             y + 22,
@@ -1264,10 +1727,9 @@ fn chart(fb: &mut Framebuffer, app: &App) {
     }
     let p = project(app.sim.position.map(|v| v / SCALE));
     fb.draw_circle(p[0], p[1], 17, GOLD);
-    ship(fb, p[0], p[1], app.sim.heading, app.sim.sails);
-    typography::draw_left(
+    ship_view(fb, p[0], p[1], app.sim.heading, app.sim.sails, 24.0);
+    fb.draw_text_left(
         &mut faces.story,
-        fb,
         &voyage_hint(app),
         14,
         oy + map_h + 3,
@@ -1285,7 +1747,7 @@ const GOODS_COLOR: [Pixel; 3] = [
 ];
 const MARKET_SHADOW: Pixel = Pixel::rgb(35, 25, 20);
 
-fn coin(fb: &mut Framebuffer, x: i32, y: i32) {
+fn coin(fb: &mut View, x: i32, y: i32) {
     fb.fill_circle(x + 2, y + 3, 10, MARKET_SHADOW);
     fb.fill_circle(x, y, 10, WOOD);
     fb.fill_circle(x, y - 1, 8, GOLD);
@@ -1378,7 +1840,7 @@ fn price(value: Option<u64>) -> String {
     value.map_or_else(|| "--".to_owned(), |v| v.to_string())
 }
 
-fn market_card(fb: &mut Framebuffer, app: &App, port: usize, good: usize) {
+fn market_card(fb: &mut View, app: &App, port: usize, good: usize) {
     let e = &app.economy;
     let y = 86 + good as i32 * 94;
     let selected = app.market_good == good;
@@ -1396,19 +1858,27 @@ fn market_card(fb: &mut Framebuffer, app: &App, port: usize, good: usize) {
         fb.draw_rect(21, y + 1, 358, 86, GOLD);
     }
     fb.fill_rect(20, y, 5, 88, GOODS_COLOR[good]);
-    good_icon(fb, 36, y + 12, good, 4);
-    typography::draw_left(
-        &mut faces.title,
-        fb,
-        GOODS[good],
-        112,
-        y + 7,
-        21.0,
-        INK_DARK,
-    );
-    typography::draw_left(
+    if let Some(atlas) = goods_atlas() {
+        fb.draw_image_region_fit_logical(
+            atlas,
+            GOODS_CELLS[good],
+            Rect {
+                x: 32,
+                y: y + 4,
+                width: 78,
+                height: 80,
+            },
+            ImageFit::Contain,
+            ImageFilter::Linear,
+        );
+    } else {
+        let icon_scale = (4.0 * fb.scale()).round().max(1.0) as u32;
+        let (icon_x, icon_y) = (fb.x(36), fb.y(y + 12));
+        good_icon(fb.raw_fb(), icon_x, icon_y, good, icon_scale);
+    }
+    fb.draw_text_left(&mut faces.title, GOODS[good], 112, y + 7, 21.0, INK_DARK);
+    fb.draw_text_left(
         &mut faces.data,
-        fb,
         &format!(
             "Stock {}  -  Cale {}",
             e.stock(port, good).unwrap_or_default(),
@@ -1419,20 +1889,18 @@ fn market_card(fb: &mut Framebuffer, app: &App, port: usize, good: usize) {
         13.0,
         SEPIA,
     );
-    typography::draw_left(&mut faces.data, fb, "ACHAT", 112, y + 53, 9.0, SEPIA_LIGHT);
-    typography::draw_left(&mut faces.data, fb, "VENTE", 254, y + 53, 9.0, SEPIA_LIGHT);
-    typography::draw_left(
+    fb.draw_text_left(&mut faces.data, "ACHAT", 112, y + 53, 9.0, SEPIA_LIGHT);
+    fb.draw_text_left(&mut faces.data, "VENTE", 254, y + 53, 9.0, SEPIA_LIGHT);
+    fb.draw_text_left(
         &mut faces.data,
-        fb,
         &price(e.marginal(port, good, Side::Buy)),
         112,
         y + 62,
         21.0,
         BORDEAUX,
     );
-    typography::draw_left(
+    fb.draw_text_left(
         &mut faces.data,
-        fb,
         &price(e.marginal(port, good, Side::Sell)),
         254,
         y + 62,
@@ -1441,20 +1909,19 @@ fn market_card(fb: &mut Framebuffer, app: &App, port: usize, good: usize) {
     );
     if selected {
         fb.fill_circle(342, y + 15, 4, RED);
-        typography::draw_left(&mut faces.data, fb, "choisi", 312, y + 20, 9.0, RED);
+        fb.draw_text_left(&mut faces.data, "choisi", 312, y + 20, 9.0, RED);
     }
 }
 
-fn market_cargo(fb: &mut Framebuffer, app: &App) {
+fn market_cargo(fb: &mut View, app: &App) {
     let e = &app.economy;
     let mut faces = typefaces();
     fb.fill_rect(25, 383, 360, 112, MARKET_SHADOW);
     fb.fill_rect(20, 378, 360, 112, INK);
     fb.draw_rect(20, 378, 360, 112, GOLD);
-    typography::draw_left(&mut faces.title, fb, "Ma cale", 34, 384, 22.0, PAPER);
-    typography::draw_right(
+    fb.draw_text_left(&mut faces.title, "Ma cale", 34, 384, 22.0, PAPER);
+    fb.draw_text_right(
         &mut faces.data,
-        fb,
         &format!("{}/{}", e.used(), CAPACITY),
         366,
         391,
@@ -1480,9 +1947,8 @@ fn market_cargo(fb: &mut Framebuffer, app: &App) {
             fb.draw_line(x + 14, y + 3, x + 3, y + 14, WOOD);
         }
     }
-    typography::draw_left(
+    fb.draw_text_left(
         &mut faces.data,
-        fb,
         &format!("{} places libres", CAPACITY - e.used()),
         34,
         468,
@@ -1491,9 +1957,8 @@ fn market_cargo(fb: &mut Framebuffer, app: &App) {
     );
     for (i, color) in GOODS_COLOR.iter().enumerate() {
         fb.fill_rect(250 + i as i32 * 32, 466, 14, 10, *color);
-        typography::draw_left(
+        fb.draw_text_left(
             &mut faces.data,
-            fb,
             &e.cargo()[i].to_string(),
             266 + i as i32 * 32,
             467,
@@ -1503,7 +1968,7 @@ fn market_cargo(fb: &mut Framebuffer, app: &App) {
     }
 }
 
-fn market_order(fb: &mut Framebuffer, app: &App) {
+fn market_order(fb: &mut View, app: &App) {
     let e = &app.economy;
     let buying = app.market_side == Side::Buy;
     let mut faces = typefaces();
@@ -1511,18 +1976,16 @@ fn market_order(fb: &mut Framebuffer, app: &App) {
     fb.fill_rect(392, 82, 548, 244, PARCHMENT);
     fb.draw_rect(392, 82, 548, 244, SEPIA);
     fb.draw_rect(393, 83, 546, 242, PARCHMENT_DARK);
-    typography::draw_left(
+    fb.draw_text_left(
         &mut faces.title,
-        fb,
         GOODS[app.market_good],
         408,
         92,
         22.0,
         INK_DARK,
     );
-    typography::draw_right(
+    fb.draw_text_right(
         &mut faces.data,
-        fb,
         "Tab : achat / vente",
         926,
         100,
@@ -1533,9 +1996,8 @@ fn market_order(fb: &mut Framebuffer, app: &App) {
         let color = if active { ACTIVE_GREEN } else { PARCHMENT_DARK };
         fb.fill_rect(x, 120, 250, 34, color);
         fb.draw_rect(x, 120, 250, 34, SEPIA);
-        typography::draw_center(
+        fb.draw_text_center(
             &mut faces.data,
-            fb,
             name,
             x + 125,
             128,
@@ -1543,18 +2005,16 @@ fn market_order(fb: &mut Framebuffer, app: &App) {
             if active { PAPER } else { SEPIA },
         );
     }
-    typography::draw_left(
+    fb.draw_text_left(
         &mut faces.data,
-        fb,
         "Quantité (gauche/droite, Maj x5)",
         408,
         164,
         10.0,
         SEPIA_LIGHT,
     );
-    typography::draw_left(
+    fb.draw_text_left(
         &mut faces.data,
-        fb,
         if buying { "À payer" } else { "À recevoir" },
         684,
         164,
@@ -1565,11 +2025,10 @@ fn market_order(fb: &mut Framebuffer, app: &App) {
     fb.fill_rect(565, 180, 46, 34, PARCHMENT_DARK);
     fb.draw_rect(408, 180, 46, 34, SEPIA);
     fb.draw_rect(565, 180, 46, 34, SEPIA);
-    typography::draw_center(&mut faces.data, fb, "-", 431, 183, 25.0, INK_DARK);
-    typography::draw_center(&mut faces.data, fb, "+", 588, 183, 25.0, INK_DARK);
-    typography::draw_center(
+    fb.draw_text_center(&mut faces.data, "-", 431, 183, 25.0, INK_DARK);
+    fb.draw_text_center(&mut faces.data, "+", 588, 183, 25.0, INK_DARK);
+    fb.draw_text_center(
         &mut faces.data,
-        fb,
         &app.market_quantity.to_string(),
         510,
         184,
@@ -1585,9 +2044,8 @@ fn market_order(fb: &mut Framebuffer, app: &App) {
                 e.cash() + q.total()
             };
             coin(fb, 682, 196);
-            typography::draw_left(
+            fb.draw_text_left(
                 &mut faces.data,
-                fb,
                 &q.total().to_string(),
                 704,
                 184,
@@ -1597,9 +2055,8 @@ fn market_order(fb: &mut Framebuffer, app: &App) {
             let gain = app
                 .market_gain()
                 .map_or_else(String::new, |gain| format!("   Gain : {gain:+} OR"));
-            typography::draw_left(
+            fb.draw_text_left(
                 &mut faces.data,
-                fb,
                 &format!("Or après : {after}{gain}"),
                 408,
                 226,
@@ -1608,16 +2065,8 @@ fn market_order(fb: &mut Framebuffer, app: &App) {
             );
         }
         Err(error) => {
-            typography::draw_left(&mut faces.data, fb, "--", 704, 184, 25.0, SEPIA_LIGHT);
-            typography::draw_left(
-                &mut faces.story,
-                fb,
-                error.message(),
-                408,
-                224,
-                14.0,
-                BORDEAUX,
-            );
+            fb.draw_text_left(&mut faces.data, "--", 704, 184, 25.0, SEPIA_LIGHT);
+            fb.draw_text_left(&mut faces.story, error.message(), 408, 224, 14.0, BORDEAUX);
         }
     }
     let ready = quote.is_ok();
@@ -1642,9 +2091,8 @@ fn market_order(fb: &mut Framebuffer, app: &App) {
     } else {
         format!("{} : vendre", app.controls.action_short_label(INTERACT))
     };
-    typography::draw_center(
+    fb.draw_text_center(
         &mut faces.data,
-        fb,
         &action,
         666,
         262,
@@ -1652,9 +2100,8 @@ fn market_order(fb: &mut Framebuffer, app: &App) {
         if ready { PAPER } else { SEPIA_LIGHT },
     );
     if !app.market_feedback.is_empty() {
-        typography::draw_left(
+        fb.draw_text_left(
             &mut faces.story,
-            fb,
             &app.market_feedback,
             408,
             300,
@@ -1662,9 +2109,8 @@ fn market_order(fb: &mut Framebuffer, app: &App) {
             BORDEAUX,
         );
     } else {
-        typography::draw_left(
+        fb.draw_text_left(
             &mut faces.story,
-            fb,
             "Le total tient compte de tout le lot.",
             408,
             300,
@@ -1674,25 +2120,23 @@ fn market_order(fb: &mut Framebuffer, app: &App) {
     }
 }
 
-fn market_logbook(fb: &mut Framebuffer, app: &App, port: usize) {
+fn market_logbook(fb: &mut View, app: &App, port: usize) {
     let e = &app.economy;
     let good = app.market_good;
     let mut faces = typefaces();
     fb.fill_rect(398, 341, 548, 154, MARKET_SHADOW);
     fb.fill_rect(392, 336, 548, 154, INK);
     fb.draw_rect(392, 336, 548, 154, GOLD);
-    typography::draw_left(
+    fb.draw_text_left(
         &mut faces.title,
-        fb,
         &format!("Carnet de course - {}", GOODS[good]),
         408,
         343,
         18.0,
         GOLD,
     );
-    typography::draw_left(
+    fb.draw_text_left(
         &mut faces.data,
-        fb,
         "Prix observés - non garantis à l'arrivée",
         408,
         368,
@@ -1708,21 +2152,19 @@ fn market_logbook(fb: &mut Framebuffer, app: &App, port: usize) {
         let y = 386 + row as i32 * 47;
         fb.fill_rect(408, y, 516, 42, PANEL);
         fb.draw_rect(408, y, 516, 42, Pixel::rgb(57, 76, 73));
-        typography::draw_left(&mut faces.title, fb, p.name, 418, y + 2, 14.0, PAPER);
+        fb.draw_text_left(&mut faces.title, p.name, 418, y + 2, 14.0, PAPER);
         if let Some(o) = e.observation(i) {
             let age = e.day() - o.day;
-            typography::draw_right(
+            fb.draw_text_right(
                 &mut faces.data,
-                fb,
                 &format!("vu il y a {age} j"),
                 914,
                 y + 6,
                 8.5,
                 MUTED,
             );
-            typography::draw_left(
+            fb.draw_text_left(
                 &mut faces.data,
-                fb,
                 &format!("Achat {}", price(o.buy[good])),
                 418,
                 y + 22,
@@ -1733,9 +2175,8 @@ fn market_logbook(fb: &mut Framebuffer, app: &App, port: usize) {
                 (e.marginal(port, good, Side::Buy), o.sell[good]),
                 (Some(buy), Some(sell)) if sell > buy
             );
-            typography::draw_left(
+            fb.draw_text_left(
                 &mut faces.data,
-                fb,
                 &format!("Vente {}", price(o.sell[good])),
                 548,
                 y + 22,
@@ -1743,20 +2184,11 @@ fn market_logbook(fb: &mut Framebuffer, app: &App, port: usize) {
                 if interesting { ACTIVE_GREEN } else { PAPER },
             );
             if interesting {
-                typography::draw_left(
-                    &mut faces.data,
-                    fb,
-                    "piste !",
-                    846,
-                    y + 25,
-                    8.5,
-                    ACTIVE_GREEN,
-                );
+                fb.draw_text_left(&mut faces.data, "piste !", 846, y + 25, 8.5, ACTIVE_GREEN);
             }
         } else {
-            typography::draw_left(
+            fb.draw_text_left(
                 &mut faces.story,
-                fb,
                 "À explorer - prix inconnus",
                 418,
                 y + 18,
@@ -1767,7 +2199,7 @@ fn market_logbook(fb: &mut Framebuffer, app: &App, port: usize) {
     }
 }
 
-fn market(fb: &mut Framebuffer, app: &App, port: usize) {
+fn market(fb: &mut View, app: &App, port: usize) {
     let e = &app.economy;
     fb.clear(INK);
     fb.fill_rect(0, 0, 960, 76, LEATHER);
@@ -1778,12 +2210,11 @@ fn market(fb: &mut Framebuffer, app: &App, port: usize) {
     fb.draw_line(0, 75, 959, 75, GOLD);
     {
         let mut faces = typefaces();
-        typography::draw_left(&mut faces.title, fb, "Marché", 22, 8, 34.0, PAPER);
-        typography::draw_left(&mut faces.title, fb, PORTS[port].name, 24, 46, 20.0, GOLD);
+        fb.draw_text_left(&mut faces.title, "Marché", 22, 8, 34.0, PAPER);
+        fb.draw_text_left(&mut faces.title, PORTS[port].name, 24, 46, 20.0, GOLD);
         let name_w = typography::width(&mut faces.title, PORTS[port].name, 20.0);
-        typography::draw_left(
+        fb.draw_text_left(
             &mut faces.data,
-            fb,
             PORTS[port].title,
             24 + name_w + 12,
             53,
@@ -1791,9 +2222,8 @@ fn market(fb: &mut Framebuffer, app: &App, port: usize) {
             MUTED,
         );
         let title_w = typography::width(&mut faces.data, PORTS[port].title, 10.0);
-        typography::draw_left(
+        fb.draw_text_left(
             &mut faces.story,
-            fb,
             PORTS[port].motto,
             24 + name_w + 12 + title_w + 14,
             50,
@@ -1801,18 +2231,16 @@ fn market(fb: &mut Framebuffer, app: &App, port: usize) {
             PAPER,
         );
         coin(fb, 600, 24);
-        typography::draw_left(
+        fb.draw_text_left(
             &mut faces.data,
-            fb,
             &format!("{} OR", e.cash()),
             622,
             10,
             22.0,
             GOLD,
         );
-        typography::draw_left(
+        fb.draw_text_left(
             &mut faces.data,
-            fb,
             &format!("Jour {}", e.day()),
             622,
             44,
@@ -1836,18 +2264,17 @@ fn market(fb: &mut Framebuffer, app: &App, port: usize) {
             app.controls.primary_label(STEER_RIGHT),
             app.controls.primary_label(SWITCH_SIDE),
         );
-        typography::draw_left(&mut faces.data, fb, &line1, 20, 493, 11.0, PAPER);
+        fb.draw_text_left(&mut faces.data, &line1, 20, 493, 11.0, PAPER);
         let line2 = format!(
             "{} : confirmer   |   {} : quitter le marché   |   {} : nouvelle partie",
             app.controls.primary_label(INTERACT),
             app.controls.primary_label(PAUSE),
             app.controls.primary_label(RESET),
         );
-        typography::draw_left(&mut faces.data, fb, &line2, 20, 507, 10.0, MUTED);
-        typography::draw_left(&mut faces.story, fb, &voyage_hint(app), 20, 519, 13.5, GOLD);
-        typography::draw_right(
+        fb.draw_text_left(&mut faces.data, &line2, 20, 507, 10.0, MUTED);
+        fb.draw_text_left(&mut faces.story, &voyage_hint(app), 20, 519, 13.5, GOLD);
+        fb.draw_text_right(
             &mut faces.data,
-            fb,
             app.sound_level().label(),
             940,
             523,
@@ -1857,7 +2284,7 @@ fn market(fb: &mut Framebuffer, app: &App, port: usize) {
     }
 }
 
-fn journal(fb: &mut Framebuffer, app: &App) {
+fn journal(fb: &mut View, app: &App) {
     let mut faces = typefaces();
     fb.clear(LEATHER);
     for y in (0..540).step_by(7) {
@@ -1871,27 +2298,17 @@ fn journal(fb: &mut Framebuffer, app: &App) {
     for y in (26..518).step_by(16) {
         fb.draw_line(52, y, 58, y + 4, GOLD);
     }
-    typography::draw_left(
-        &mut faces.title,
-        fb,
-        "Journal de bord",
-        88,
-        28,
-        40.0,
-        INK_DARK,
-    );
-    typography::draw_left(
+    fb.draw_text_left(&mut faces.title, "Journal de bord", 88, 28, 40.0, INK_DARK);
+    fb.draw_text_left(
         &mut faces.story,
-        fb,
         "Archipel des Trois Vents - carnet du capitaine",
         90,
         76,
         17.0,
         SEPIA,
     );
-    typography::draw_right(
+    fb.draw_text_right(
         &mut faces.data,
-        fb,
         "H / North / Échap : fermer",
         902,
         36,
@@ -1903,40 +2320,22 @@ fn journal(fb: &mut Framebuffer, app: &App) {
     let known = app.known_lore();
     for (row, lore) in known.iter().enumerate() {
         let y = 108 + row as i32 * 51;
-        if y + 50 > fb.height() as i32 - 44 {
+        if y + 50 > fb.height() - 44 {
             break;
         }
         lore_emblem(fb, 92, y + 13, *lore);
-        typography::draw_left(
-            &mut faces.title,
-            fb,
-            lore.title(),
-            122,
-            y + 3,
-            19.0,
-            INK_DARK,
-        );
-        typography::draw_right(
-            &mut faces.data,
-            fb,
-            lore.source(),
-            900,
-            y + 8,
-            9.5,
-            SEPIA_LIGHT,
-        );
-        typography::draw_left(
+        fb.draw_text_left(&mut faces.title, lore.title(), 122, y + 3, 19.0, INK_DARK);
+        fb.draw_text_right(&mut faces.data, lore.source(), 900, y + 8, 9.5, SEPIA_LIGHT);
+        fb.draw_text_left(
             &mut faces.story,
-            fb,
             lore.definition(),
             122,
             y + 23,
             15.5,
             INK_DARK,
         );
-        typography::draw_left(
+        fb.draw_text_left(
             &mut faces.story,
-            fb,
             &format!("Dans le jeu : {}", lore.in_game()),
             122,
             y + 40,
@@ -1949,9 +2348,8 @@ fn journal(fb: &mut Framebuffer, app: &App) {
     }
     if known.len() <= 4 {
         compass_rose(fb, 840, 390, 38);
-        typography::draw_left(
+        fb.draw_text_left(
             &mut faces.story,
-            fb,
             "Le monde est un livre.",
             690,
             438,
@@ -1959,27 +2357,24 @@ fn journal(fb: &mut Framebuffer, app: &App) {
             SEPIA_LIGHT,
         );
     }
-    typography::draw_left(
+    fb.draw_text_left(
         &mut faces.story,
-        fb,
         &voyage_hint(app),
         88,
         481,
         15.0,
         Pixel::rgb(146, 102, 44),
     );
-    typography::draw_right(
+    fb.draw_text_right(
         &mut faces.data,
-        fb,
         &format!("Échap / H : retour   -   {}", app.sound_level().label()),
         900,
         484,
         9.5,
         SEPIA_LIGHT,
     );
-    typography::draw_left(
+    fb.draw_text_left(
         &mut faces.data,
-        fb,
         "Chaque notion s'ajoute ici quand vous la rencontrez en jouant.",
         88,
         499,
@@ -1988,7 +2383,7 @@ fn journal(fb: &mut Framebuffer, app: &App) {
     );
 }
 
-fn lore_emblem(fb: &mut Framebuffer, x: i32, y: i32, lore: Lore) {
+fn lore_emblem(fb: &mut View, x: i32, y: i32, lore: Lore) {
     let brass = Pixel::rgb(170, 128, 50);
     match lore {
         Lore::Cabotage => {
@@ -2038,35 +2433,27 @@ fn lore_emblem(fb: &mut Framebuffer, x: i32, y: i32, lore: Lore) {
     }
 }
 
-fn intro(fb: &mut Framebuffer, app: &App) {
+fn intro(fb: &mut View, app: &App) {
     let x = 96;
     let y = 48;
     let w = 768;
     let h = 342;
     let mut faces = typefaces();
-    fb.fill_rect(x + 6, y + 6, w as u32, h as u32, Pixel::rgb(20, 13, 10));
-    fb.fill_rect(x, y, w as u32, h as u32, LEATHER);
-    fb.fill_rect(x + 8, y + 8, (w - 16) as u32, (h - 16) as u32, PARCHMENT);
-    fb.draw_rect(x + 8, y + 8, (w - 16) as u32, (h - 16) as u32, SEPIA);
-    fb.draw_rect(
-        x + 12,
-        y + 12,
-        (w - 24) as u32,
-        (h - 24) as u32,
-        SEPIA_LIGHT,
-    );
-    typography::draw_left(
+    fb.fill_rect(x + 6, y + 6, w, h, Pixel::rgb(20, 13, 10));
+    fb.fill_rect(x, y, w, h, LEATHER);
+    fb.fill_rect(x + 8, y + 8, w - 16, h - 16, PARCHMENT);
+    fb.draw_rect(x + 8, y + 8, w - 16, h - 16, SEPIA);
+    fb.draw_rect(x + 12, y + 12, w - 24, h - 24, SEPIA_LIGHT);
+    fb.draw_text_left(
         &mut faces.title,
-        fb,
         "Pirates Reborn",
         x + 36,
         y + 24,
         40.0,
         INK_DARK,
     );
-    typography::draw_left(
+    fb.draw_text_left(
         &mut faces.story,
-        fb,
         "Premier Voyage - Archipel des Trois Vents",
         x + 38,
         y + 68,
@@ -2074,9 +2461,8 @@ fn intro(fb: &mut Framebuffer, app: &App) {
         SEPIA,
     );
     fb.draw_line(x + 36, y + 94, x + w - 37, y + 94, SEPIA_LIGHT);
-    typography::draw_left(
+    fb.draw_text_left(
         &mut faces.story,
-        fb,
         "Vous êtes capitaine d'un navire marchand.",
         x + 38,
         y + 104,
@@ -2090,9 +2476,8 @@ fn intro(fb: &mut Framebuffer, app: &App) {
     ];
     for (index, step) in steps.iter().enumerate() {
         fb.fill_rect(x + 38, y + 139 + index as i32 * 22, 5, 5, GOLD);
-        typography::draw_left(
+        fb.draw_text_left(
             &mut faces.story,
-            fb,
             step,
             x + 52,
             y + 134 + index as i32 * 22,
@@ -2100,29 +2485,26 @@ fn intro(fb: &mut Framebuffer, app: &App) {
             SEPIA,
         );
     }
-    typography::draw_left(
+    fb.draw_text_left(
         &mut faces.data,
-        fb,
         "Le vent pousse vers l'est. Le HUD indique cap, vitesse, vent et port proche.",
         x + 38,
         y + 204,
         11.0,
         SEPIA_LIGHT,
     );
-    typography::draw_left(
+    fb.draw_text_left(
         &mut faces.data,
-        fb,
         "H : journal | M : carte | S : son | Échap : pause | R : nouvelle partie",
         x + 38,
         y + 220,
         11.0,
         SEPIA_LIGHT,
     );
-    fb.fill_rect(x + 36, y + 246, w as u32 - 72, 38, GOLD);
-    fb.draw_rect(x + 36, y + 246, w as u32 - 72, 38, SEPIA);
-    typography::draw_center(
+    fb.fill_rect(x + 36, y + 246, w - 72, 38, GOLD);
+    fb.draw_rect(x + 36, y + 246, w - 72, 38, SEPIA);
+    fb.draw_text_center(
         &mut faces.data,
-        fb,
         "Entrée / South : prendre la barre",
         x + w / 2,
         y + 254,
@@ -2130,9 +2512,8 @@ fn intro(fb: &mut Framebuffer, app: &App) {
         INK_DARK,
     );
     if let Some(port) = app.docked_port() {
-        typography::draw_left(
+        fb.draw_text_left(
             &mut faces.story,
-            fb,
             PORTS[port].motto,
             x + 38,
             y + 296,
@@ -2140,31 +2521,27 @@ fn intro(fb: &mut Framebuffer, app: &App) {
             SEPIA,
         );
     }
-    let hud_y = fb.height() as i32 - HUD_HEIGHT as i32;
-    fb.fill_rect(0, hud_y, fb.width(), HUD_HEIGHT, INK);
-    fb.draw_line(0, hud_y, fb.width() as i32 - 1, hud_y, GOLD);
-    fb.draw_line(0, hud_y + 2, fb.width() as i32 - 1, hud_y + 2, WOOD);
-    typography::draw_left(
+    let hud_y = fb.height() - HUD_HEIGHT as i32;
+    fb.fill_rect(0, hud_y, fb.width(), HUD_HEIGHT as i32, INK);
+    fb.draw_line(0, hud_y, fb.width() - 1, hud_y, GOLD);
+    fb.draw_line(0, hud_y + 2, fb.width() - 1, hud_y + 2, WOOD);
+    fb.draw_text_left(
         &mut faces.title,
-        fb,
         "Pirates Reborn",
         20,
         hud_y + 16,
         25.0,
         GOLD,
     );
-    typography::draw_left(
+    fb.draw_text_left(
         &mut faces.story,
-        fb,
         "Un jeu de cabotage, de commerce et de découvertes dans les Caraïbes.",
         20,
         hud_y + 48,
         15.0,
         PAPER,
     );
-    typography::draw_left(
-        &mut faces.data,
-        fb,
+    fb.draw_text_left(&mut faces.data,
         "Clavier : flèches, Entrée, Tab, H, M, S, Échap, R - Manette : D-pad, Sud, Nord, Ouest, Start.",
         20,
         hud_y + 68,
@@ -2173,27 +2550,20 @@ fn intro(fb: &mut Framebuffer, app: &App) {
     );
 }
 
-fn pause_panel(fb: &mut Framebuffer, app: &App) {
-    let x = fb.width() as i32 / 2 - 250;
+fn pause_panel(fb: &mut View, app: &App) {
+    let x = fb.width() / 2 - 250;
     let y = 100;
     let w = 500;
     let h = 200;
     let mut faces = typefaces();
-    fb.fill_rect(x + 5, y + 5, w as u32, h as u32, Pixel::rgb(5, 15, 21));
-    fb.fill_rect(x, y, w as u32, h as u32, INK);
-    fb.draw_rect(x, y, w as u32, h as u32, GOLD);
-    fb.draw_rect(
-        x + 4,
-        y + 4,
-        (w - 8) as u32,
-        (h - 8) as u32,
-        Pixel::rgb(57, 76, 73),
-    );
-    typography::draw_center(&mut faces.title, fb, "PAUSE", x + w / 2, y + 14, 32.0, GOLD);
+    fb.fill_rect(x + 5, y + 5, w, h, Pixel::rgb(5, 15, 21));
+    fb.fill_rect(x, y, w, h, INK);
+    fb.draw_rect(x, y, w, h, GOLD);
+    fb.draw_rect(x + 4, y + 4, w - 8, h - 8, Pixel::rgb(57, 76, 73));
+    fb.draw_text_center(&mut faces.title, "PAUSE", x + w / 2, y + 14, 32.0, GOLD);
     fb.draw_line(x + 24, y + 54, x + w - 25, y + 54, Pixel::rgb(57, 76, 73));
-    typography::draw_left(
+    fb.draw_text_left(
         &mut faces.data,
-        fb,
         &format!(
             "{} / {} : barre   |   {} / {} : voiles   |   {} : marché",
             app.controls.primary_label(STEER_LEFT),
@@ -2207,9 +2577,8 @@ fn pause_panel(fb: &mut Framebuffer, app: &App) {
         12.0,
         PAPER,
     );
-    typography::draw_left(
+    fb.draw_text_left(
         &mut faces.data,
-        fb,
         &format!(
             "{} : journal   |   {} : carte   |   {} : reprendre",
             app.controls.primary_label(JOURNAL),
@@ -2221,9 +2590,8 @@ fn pause_panel(fb: &mut Framebuffer, app: &App) {
         12.0,
         PAPER,
     );
-    typography::draw_left(
+    fb.draw_text_left(
         &mut faces.data,
-        fb,
         &format!(
             "{} : nouvelle partie   |   {} : {}",
             app.controls.primary_label(RESET),
@@ -2236,9 +2604,8 @@ fn pause_panel(fb: &mut Framebuffer, app: &App) {
         PAPER,
     );
     if let Some(port) = app.docked_port() {
-        typography::draw_left(
+        fb.draw_text_left(
             &mut faces.story,
-            fb,
             PORTS[port].motto,
             x + 24,
             y + 132,
@@ -2246,9 +2613,8 @@ fn pause_panel(fb: &mut Framebuffer, app: &App) {
             GOLD,
         );
     } else {
-        typography::draw_left(
+        fb.draw_text_left(
             &mut faces.story,
-            fb,
             &voyage_hint(app),
             x + 24,
             y + 132,
@@ -2256,9 +2622,8 @@ fn pause_panel(fb: &mut Framebuffer, app: &App) {
             GOLD,
         );
     }
-    typography::draw_left(
+    fb.draw_text_left(
         &mut faces.story,
-        fb,
         "Options, audio et commandes depuis le menu de pause.",
         x + 24,
         y + 162,
@@ -2267,35 +2632,69 @@ fn pause_panel(fb: &mut Framebuffer, app: &App) {
     );
 }
 
-fn world_view(fb: &mut Framebuffer, app: &App) {
-    let sea_h = fb.height() - HUD_HEIGHT;
-    let origin = camera_for(app.sim.position, fb.width(), sea_h);
+fn world_view(fb: &mut View, app: &App) {
+    let sea_h = fb.height() - HUD_HEIGHT as i32;
+    let origin = camera_for(app.sim.position, fb.width() as u32, sea_h as u32);
     let cx = ((origin[0] + SCALE / 2).div_euclid(SCALE)) as i32;
     let cy = ((origin[1] + SCALE / 2).div_euclid(SCALE)) as i32;
-    ocean(fb, cx, cy, sea_h as i32, app.sim.ticks);
+    ocean(fb, cx, cy, sea_h, app.sim.ticks);
     fb.draw_rect(
         -cx,
         -cy,
-        WORLD[0] as u32,
-        WORLD[1] as u32,
+        WORLD[0] as i32,
+        WORLD[1] as i32,
         Pixel::rgb(28, 95, 111),
     );
-    for art in island_art() {
-        fb.draw_image(art.origin[0] - cx, art.origin[1] - cy, &art.image);
-    }
-    sea_sites(fb, app, cx, cy, sea_h as i32);
-    ports(fb, cx, cy, sea_h as i32, app.sim.ticks);
+    let scale = fb.scale();
+    with_island_art(scale, |arts| {
+        for art in arts {
+            fb.draw_image_logical(art.origin[0] - cx, art.origin[1] - cy, &art.image);
+        }
+    });
+    sea_sites(fb, app, cx, cy, sea_h);
+    ports(fb, cx, cy, sea_h, app.sim.ticks);
     wake(fb, app, cx, cy);
-    for island in ISLANDS {
-        let x = island.rect[0] as i32 + 20 - cx;
-        let y = island.rect[1] as i32 - 25 - cy;
-        if (4..fb.width() as i32 - 150).contains(&x) && (10..sea_h as i32 - 15).contains(&y) {
-            label(fb, x, y, island.name, MUTED);
+    {
+        let mut faces = typefaces();
+        let card_visible = app.docked_port().is_some();
+        for island in ISLANDS {
+            let x = island.rect[0] as i32 + 20 - cx;
+            let y = island.rect[1] as i32 - 25 - cy;
+            let overlaps_card = card_visible && x < 594 && x + 100 > 396 && y < 293 && y + 16 > 170;
+            if !overlaps_card && (4..fb.width() - 150).contains(&x) && (10..sea_h - 15).contains(&y)
+            {
+                fb.draw_text_left(&mut faces.story, island.name, x, y, 14.0, MUTED);
+            }
         }
     }
 }
 
-fn ship_at(fb: &mut Framebuffer, app: &App, cx: i32, cy: i32) {
+fn ship_view(fb: &mut View, x: i32, y: i32, heading: u8, sails: bool, height: f32) {
+    let height_px = ((height * fb.scale()).round() as u32).max(12);
+    if let Some(sprite) = ship_sprite_image(heading, sails, height_px) {
+        fb.draw_image_centered(x, y, sprite);
+        return;
+    }
+    let [hx, hy] = HEADINGS[usize::from(heading)];
+    for dy in -16..=16 {
+        for dx in -16..=16 {
+            let round = |v: i64| {
+                if v >= 0 {
+                    (v + SCALE / 2) / SCALE
+                } else {
+                    (v - SCALE / 2) / SCALE
+                }
+            };
+            let f = round(i64::from(dx) * hx + i64::from(dy) * hy) as i32;
+            let s = round(-i64::from(dx) * hy + i64::from(dy) * hx) as i32;
+            if let Some(color) = local_ship(f, s, sails) {
+                fb.draw(x + dx, y + dy, color);
+            }
+        }
+    }
+}
+
+fn ship_at(fb: &mut View, app: &App, cx: i32, cy: i32) {
     let x = ((app.sim.position[0] + SCALE / 2) / SCALE) as i32 - cx;
     let y = ((app.sim.position[1] + SCALE / 2) / SCALE) as i32 - cy;
     fb.draw_line(x - 12, y + 5, x + 10, y + 5, Pixel::rgb(8, 52, 68));
@@ -2308,10 +2707,15 @@ fn ship_at(fb: &mut Framebuffer, app: &App, cx: i32, cy: i32) {
             fb.draw_line(sx, sy, sx - 3, sy + 1, FOAM);
         }
     }
-    ship(fb, x, y, app.sim.heading, app.sim.sails);
+    ship_view(fb, x, y, app.sim.heading, app.sim.sails, 36.0);
 }
 
 pub fn scene(fb: &mut Framebuffer, app: &App) {
+    let mut view = View::new(fb);
+    scene_view(&mut view, app);
+}
+
+fn scene_view(fb: &mut View, app: &App) {
     if let Some(port) = app.market_port {
         market(fb, app, port);
         return;
@@ -2325,8 +2729,8 @@ pub fn scene(fb: &mut Framebuffer, app: &App) {
         hud(fb, app);
         return;
     }
-    let sea_h = fb.height() - HUD_HEIGHT;
-    let origin = camera_for(app.sim.position, fb.width(), sea_h);
+    let sea_h = fb.height() - HUD_HEIGHT as i32;
+    let origin = camera_for(app.sim.position, fb.width() as u32, sea_h as u32);
     let cx = ((origin[0] + SCALE / 2).div_euclid(SCALE)) as i32;
     let cy = ((origin[1] + SCALE / 2).div_euclid(SCALE)) as i32;
     if app.intro {
@@ -2335,7 +2739,7 @@ pub fn scene(fb: &mut Framebuffer, app: &App) {
         return;
     }
     world_view(fb, app);
-    port_edge_markers(fb, app, cx, cy, sea_h as i32);
+    port_edge_markers(fb, app, cx, cy, sea_h);
     voyage_panel(fb, app);
     notice_banner(fb, app);
     port_welcome(fb, app);
@@ -2414,6 +2818,90 @@ mod tests {
         assert_eq!(fb.pixel(910, 254), Some(PARCHMENT_DARK));
         app.advance(Duration::ZERO, confirm);
         assert_eq!(app.economy, before);
+    }
+
+    #[test]
+    fn atlas_cells_are_bounded_transparent_and_distinct() {
+        let goods = goods_atlas().expect("goods atlas");
+        assert_eq!((goods.width(), goods.height()), (1254, 1254));
+        let mut goods_digests = Vec::new();
+        for cell in GOODS_CELLS {
+            assert!(cell.x + cell.width <= goods.width());
+            assert!(cell.y + cell.height <= goods.height());
+            let mut transparent = 0;
+            let mut opaque = 0;
+            let mut digest = 0_u64;
+            for y in (cell.y..cell.y + cell.height).step_by(2) {
+                for x in (cell.x..cell.x + cell.width).step_by(2) {
+                    let index = ((y * goods.width() + x) * 4) as usize;
+                    let sample = &goods.as_rgba8()[index..index + 4];
+                    if sample[3] == 0 {
+                        transparent += 1;
+                    }
+                    if sample[3] > 200 {
+                        opaque += 1;
+                    }
+                    digest = digest
+                        .wrapping_mul(131)
+                        .wrapping_add(u64::from(sample[3]) + u64::from(sample[0]));
+                }
+            }
+            assert!(transparent > 200, "cell must keep transparent margins");
+            assert!(opaque > 1000, "cell must contain the illustrated good");
+            assert!(!goods_digests.contains(&digest));
+            goods_digests.push(digest);
+        }
+        let world = world_atlas().expect("world atlas");
+        assert_eq!((world.width(), world.height()), (1536, 1024));
+        let mut world_digests = Vec::new();
+        for cell in WORLD_CELLS {
+            assert!(cell.x + cell.width <= world.width());
+            assert!(cell.y + cell.height <= world.height());
+            let mut transparent = 0;
+            let mut opaque = 0;
+            let mut digest = 0_u64;
+            for y in (cell.y..cell.y + cell.height).step_by(3) {
+                for x in (cell.x..cell.x + cell.width).step_by(3) {
+                    let index = ((y * world.width() + x) * 4) as usize;
+                    let sample = &world.as_rgba8()[index..index + 4];
+                    if sample[3] == 0 {
+                        transparent += 1;
+                    }
+                    if sample[3] > 200 {
+                        opaque += 1;
+                    }
+                    digest = digest
+                        .wrapping_mul(131)
+                        .wrapping_add(u64::from(sample[3]) + u64::from(sample[1]));
+                }
+            }
+            assert!(transparent > 200);
+            assert!(opaque > 1000);
+            assert!(!world_digests.contains(&digest));
+            world_digests.push(digest);
+        }
+        let ships = ship_atlas().expect("ship atlas");
+        assert_eq!((ships.width(), ships.height()), (1254, 1254));
+        for cell in [SLOOP_HIGH, SLOOP_LOW] {
+            assert!(cell.x + cell.width <= ships.width());
+            assert!(cell.y + cell.height <= ships.height());
+            let mut transparent = 0;
+            let mut opaque = 0;
+            for y in (cell.y..cell.y + cell.height).step_by(2) {
+                for x in (cell.x..cell.x + cell.width).step_by(2) {
+                    let index = ((y * ships.width() + x) * 4) as usize;
+                    let alpha = ships.as_rgba8()[index + 3];
+                    if alpha == 0 {
+                        transparent += 1;
+                    }
+                    if alpha > 200 {
+                        opaque += 1;
+                    }
+                }
+            }
+            assert!(transparent > 1000);
+            assert!(opaque > 1000);
+        }
     }
 
     #[test]
